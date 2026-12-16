@@ -4,6 +4,13 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 проект придерживается [семантического версионирования](https://semver.org/lang/ru/).
 
+## [0.1.3] - 2026-12-16
+
+### Added
+- CI: GitHub Release по тегам `v*` — job `release` скачивает артефакты всех
+  платформ (Windows EXE, Linux-бандл, Android APK) и создаёт релиз с assets.
+- APK теперь собирается в `--release` (был `--debug`), артефакт `mwttt-android`.
+
 ## [0.1.2] - 2026-12-16
 
 Первая зелёная CI-сборка: analyze + тесты, APK (Android), Linux-бандл и
