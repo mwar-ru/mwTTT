@@ -48,7 +48,8 @@ void main() {
       expect(col.winner, 'X');
 
       // диагональ 2-4-6 за O
-      final diag = playAll(Game.newGame(), <int>[0, 1, 2, 3, 4, 5, 6]);
+      // X: 0,1,3 | O: 2,4,6
+      final diag = playAll(Game.newGame(), <int>[0, 2, 1, 4, 3, 6]);
       expect(diag.winner, 'O');
       expect(diag.winningLine, <int>[2, 4, 6]);
     });
