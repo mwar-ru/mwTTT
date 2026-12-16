@@ -134,13 +134,16 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Install Visual Studio Build Tools (MSVC)
+        run: |
+          choco install visualstudio2022-buildtools --package-parameters "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive" -y
+
       - name: Generate Windows platform folder
         shell: pwsh
         run: |
           flutter create --project-name "$env:PROJECT_NAME" --platforms=windows --template=app scaffold
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
-          (Get-Content windows\CMakeLists.txt) -replace 'Visual Studio 16 2019','Visual Studio 17 2022' | Set-Content windows\CMakeLists.txt
 
       - name: Install dependencies
         run: flutter pub get
