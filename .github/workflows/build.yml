@@ -149,11 +149,23 @@ jobs:
       - name: Build
         run: flutter build windows --release
 
+      # Путь к готовому бандлу у Flutter менялся (runner/Release -> release/bundle),
+      # поэтому ищем каталог с .exe автоматически.
       - name: Pack
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Copy-Item -Recurse build\windows\x64\release\bundle dist\mwttt-windows
+          $bundle = Get-ChildItem -Recurse -Path build\windows -Directory -Filter bundle |
+            Where-Object { (Get-ChildItem $_.FullName -Filter *.exe -Recurse | Measure-Object).Count -gt 0 } |
+            Select-Object -First 1
+          if (-not $bundle) {
+            $bundle = Get-ChildItem -Recurse -Path build\windows -Directory -Filter Release |
+              Where-Object { (Get-ChildItem $_.FullName -Filter *.exe | Measure-Object).Count -gt 0 } |
+              Select-Object -First 1
+          }
+          if (-not $bundle) { throw 'Release output with .exe not found' }
+          Write-Host "Packing: $($bundle.FullName)"
+          Copy-Item -Recurse $bundle.FullName dist\mwttt-windows
           Compress-Archive -Path dist\mwttt-windows -DestinationPath dist\mwttt-windows.zip
 
       - name: Upload bundle
