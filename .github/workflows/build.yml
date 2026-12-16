@@ -141,25 +141,6 @@ jobs:
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
 
-      - name: Debug CMakeLists
-        shell: pwsh
-        run: |
-          Get-ChildItem -Recurse windows -Filter CMakeLists.txt | ForEach-Object {
-            Write-Host "=== $($_.FullName) ==="
-            Get-Content $_.FullName
-          }
-
-      - name: Fix CMake generator to VS 2022
-        shell: pwsh
-        run: |
-          Get-ChildItem -Recurse windows -Filter CMakeLists.txt | ForEach-Object {
-            $content = Get-Content $_.FullName -Raw
-            $content = $content -replace 'Visual Studio 16 2019','Visual Studio 17 2022'
-            $content = $content -replace 'Visual Studio 15 2017','Visual Studio 17 2022'
-            Set-Content $_.FullName $content -NoNewline
-            Write-Host "Fixed: $($_.FullName)"
-          }
-
       - name: Install dependencies
         run: flutter pub get
 

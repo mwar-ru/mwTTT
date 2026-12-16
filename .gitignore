@@ -1,3 +1,8 @@
+# Платформенные каталоги генерируются в CI (flutter create)
+/android/
+/linux/
+/windows/
+
 # Flutter / Dart
 .dart_tool/
 .packages
