@@ -4,6 +4,11 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 проект придерживается [семантического версионирования](https://semver.org/lang/ru/).
 
+## [0.1.2] - 2026-12-16
+
+Первая зелёная CI-сборка: analyze + тесты, APK (Android), Linux-бандл и
+Windows-EXE собраны в одном прогоне (run 49858113979).
+
 ## [0.1.1] - 2026-12-16
 
 ### Fixed
