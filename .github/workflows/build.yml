@@ -140,12 +140,13 @@ jobs:
           flutter create --project-name "$env:PROJECT_NAME" --platforms=windows --template=app scaffold
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
+          (Get-Content windows\CMakeLists.txt) -replace 'Visual Studio 16 2019','Visual Studio 17 2022' | Set-Content windows\CMakeLists.txt
 
       - name: Install dependencies
         run: flutter pub get
 
       - name: Build
-        run: flutter build windows --release -- -G "Visual Studio 17 2022"
+        run: flutter build windows --release
 
       - name: Pack
         shell: pwsh
