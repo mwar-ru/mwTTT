@@ -11,8 +11,15 @@
   за X вместо O из-за чётности хода).
 - CI Windows: каркас `windows/` генерируется через `flutter create --template=app`
   во временную папку с копированием, как для Linux и Android. Убраны рекурсивная
-  замена генератора CMake и передача `-G "Visual Studio 17 2022"` — на
-  `windows-latest` Flutter находит Visual Studio 2022 сам.
+  замена генератора CMake и передача `-G "Visual Studio 17 2022"`.
+- CI Windows (главная причина падения): Flutter 3.24.5 выбирает CMake-генератор
+  по мажорной версии VS и для любой версии, кроме 17, возвращает
+  `Visual Studio 16 2019`, которой на свежих runner-images уже нет. Обновлён
+  `FLUTTER_VERSION` на актуальный stable 3.50.3, где добавлен кей
+  `18 => 'Visual Studio 18 2026'`.
+
+### Changed
+- Минимальный Dart SDK поднят до `>=3.9.0` (соответствует Flutter 3.50.x).
 
 
 ## [0.1.0] - 2026-12-15
