@@ -20,6 +20,8 @@
 
 ### Changed
 - Минимальный Dart SDK поднят до `>=3.9.0` (соответствует Flutter 3.50.x).
+- CI: `flutter analyze --no-fatal-infos` — info-подсказки (deprecated
+  `package:flutter/material.dart` после v3.47) больше не роняют сборку.
 
 
 ## [0.1.0] - 2026-12-15

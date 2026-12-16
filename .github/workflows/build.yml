@@ -28,8 +28,10 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # info-подсказки (например, deprecated material.dart в Flutter 3.47+)
+      # не должны ронять сборку — фатальными считаем только warning/error.
       - name: Analyze
-        run: flutter analyze
+        run: flutter analyze --no-fatal-infos
 
       - name: Test
         run: flutter test
