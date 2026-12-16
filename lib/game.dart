@@ -22,7 +22,7 @@ const List<List<int>> _lines = <List<int>>[
 
 /// Состояние партии. Все объекты неизменяемы: ход возвращает новую игру.
 class Game {
-  const Game._({required List<String> board, required this.moveCount})
+  Game._({required List<String> board, required this.moveCount})
       : board = List<String>.unmodifiable(board);
 
   factory Game.newGame() =>
@@ -56,7 +56,10 @@ class Game {
   }
 
   /// Победивший символ ('X'/'O') либо null.
-  String? get winner => winningLine?[0];
+  String? get winner {
+    final line = winningLine;
+    return line == null ? null : board[line[0]];
+  }
 
   /// Сыграть ход в клетку [index].
   ///
