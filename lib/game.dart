@@ -61,6 +61,17 @@ class Game {
     return line == null ? null : board[line[0]];
   }
 
+  /// Смещение курсора по сетке с зажимом у краёв поля.
+  ///
+  /// [deltaRow] и [deltaCol] — на сколько строк/столбцов сдвинуться
+  /// (стрелки клавиатуры дают ±1 или 0). Индекс вне поля не меняется.
+  static int moveCursor(int index, int deltaRow, int deltaCol) {
+    if (index < 0 || index >= size * size) return index;
+    final row = (index ~/ size + deltaRow).clamp(0, size - 1);
+    final col = (index % size + deltaCol).clamp(0, size - 1);
+    return row * size + col;
+  }
+
   /// Сыграть ход в клетку [index].
   ///
   /// Возвращает новую игру; `null`, если ход недопустим

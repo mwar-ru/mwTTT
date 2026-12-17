@@ -65,6 +65,14 @@ jobs:
           cp -a scaffold/android android
           rm -rf scaffold
 
+      # Иконки из assets/icon/android заменяют дефолтные лаунчеры Flutter.
+      - name: Apply app icon
+        run: |
+          for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
+            cp -f assets/icon/android/mipmap-$density/ic_launcher.png \
+              android/app/src/main/res/mipmap-$density/ic_launcher.png
+          done
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -116,6 +124,19 @@ jobs:
         run: |
           mkdir -p dist
           cp -r build/linux/x64/release/bundle dist/mwttt-linux
+
+          # Иконка в data-каталоге бандла + ссылка из .desktop.
+          # Каталог data может отсутствовать в новом шаблоне — создаём его,
+          # а если .desktop не найден, не роняем сборку ради косметики.
+          mkdir -p dist/mwttt-linux/data
+          cp -f assets/icon/app_icon_512.png dist/mwttt-linux/data/icon.png
+          desktop=$(find dist/mwttt-linux -maxdepth 1 -name '*.desktop' | head -n 1)
+          if [ -n "$desktop" ]; then
+            sed -i 's|^Icon=.*|Icon=icon|' "$desktop"
+          else
+            echo '::warning::.desktop file not found in bundle, icon not linked'
+          fi
+
           tar -czf dist/mwttt-linux.tar.gz -C dist mwttt-linux
 
       - name: Upload bundle
@@ -143,6 +164,13 @@ jobs:
           flutter create --project-name "$env:PROJECT_NAME" --platforms=windows --template=app scaffold
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
+
+      # Дефолтный Runner.ico заменяется нашим; Runner.rc уже ссылается на resources\Runner.ico.
+      - name: Apply app icon
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path windows\runner\resources | Out-Null
+          Copy-Item -Force assets\icon\app_icon.ico windows\runner\resources\Runner.ico
 
       - name: Install dependencies
         run: flutter pub get

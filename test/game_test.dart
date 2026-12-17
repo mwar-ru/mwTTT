@@ -75,5 +75,31 @@ void main() {
       expect(first.moveCount, 0);
       expect(second.moveCount, 1);
     });
+
+    group('Game.moveCursor', () {
+      test('стрелки двигают курсор по сетке', () {
+        expect(Game.moveCursor(4, 0, -1), 3);
+        expect(Game.moveCursor(4, 0, 1), 5);
+        expect(Game.moveCursor(4, -1, 0), 1);
+        expect(Game.moveCursor(4, 1, 0), 7);
+      });
+
+      test('курсор удерживается у краёв поля', () {
+        expect(Game.moveCursor(0, -1, 0), 0); // вверх от верхнего ряда
+        expect(Game.moveCursor(0, 0, -1), 0); // влево от левого столбца
+        expect(Game.moveCursor(8, 1, 0), 8); // вниз от нижнего ряда
+        expect(Game.moveCursor(2, 0, 1), 2); // вправо от правого столбца
+      });
+
+      test('диагональные сдвиги работают как обычные', () {
+        expect(Game.moveCursor(0, 1, 1), 4);
+        expect(Game.moveCursor(2, 1, -1), 4);
+      });
+
+      test('некорректный индекс возвращается без изменений', () {
+        expect(Game.moveCursor(-1, 1, 1), -1);
+        expect(Game.moveCursor(9, 1, 1), 9);
+      });
+    });
   });
 }
