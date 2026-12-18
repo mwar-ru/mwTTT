@@ -189,14 +189,16 @@ class _HomePageState extends State<HomePage> {
       unawaited(_checkForUpdate());
     });
   }
+
   /// Подключение/отключение контроллера — только для диагностики.
   void _onGamepadStatus(GamepadStatus status) {
     if (!mounted) return;
     setState(() => _gamepadStatus = status);
   }
 
-  /// Спросить GitHub Releases: на Windows это единственный путь обновления.
-  /// Любая ошибка молча игнорируется — игра не должна зависеть от сети.
+  /// Спросить GitHub Releases: релиз у проекта один для всех платформ, поэтому
+  /// проверка включена везде. Любая ошибка молча игнорируется — игра не
+  /// должна зависеть от сети.
   Future<void> _checkForUpdate() async {
     if (!kSupportsUpdateCheck) return;
 
@@ -503,8 +505,9 @@ class _HomePageState extends State<HomePage> {
 
 /// Плашка «вышло обновление» со ссылкой на страницу релиза.
 ///
-/// Ссылка открывается в браузере; автоматической установки нет — для
-/// Windows-приложения без MSI-установщика это единственный честный путь.
+/// Ссылка открывается в браузере через url_launcher; автоматической установки
+/// нет — без MSI-установщика и Play Store честнее открыть страницу релиза,
+/// чем молча менять файлы.
 class _UpdateBanner extends StatelessWidget {
   const _UpdateBanner({required this.release, required this.onDismiss});
 
@@ -516,6 +519,9 @@ class _UpdateBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Геттер не промоутится в non-null: нужен локальный снимок значения.
+    final assetName = asset;
+
     return Material(
       key: const Key('update-banner'),
       color: kUpdateAccent.withValues(alpha: 0.12),
@@ -535,9 +541,9 @@ class _UpdateBanner extends StatelessWidget {
                     style: const TextStyle(fontSize: 13),
                   ),
                   // На какой платформе какой файл — чтобы не гадать.
-                  if (asset != null) ...<Widget>[
+                  if (assetName != null) ...<Widget>[
                     Text(
-                      asset,
+                      assetName,
                       style: const TextStyle(fontSize: 11, color: Colors.white54),
                     ),
                   ],
