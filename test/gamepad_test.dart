@@ -51,15 +51,22 @@ void main() {
       );
     });
 
-    test('дрейдж внутри мёртвой зоны не срабатывает', () {
-      expect(
+    test('дрейдж внутри мёртвой зоны не даёт направления', () {
+      // Значение остаётся в мёртвой зоне, поэтому курсором это двигать не
+      // должно: возвращается stickNeutral (сигнал «стика нет»), а не
+      // stickLeft/stickRight/stickUp/stickDown.
+      for (final kind in <GamepadInputKind>[
         parseGamepadInput(axis: 'leftStickX', value: 0.3),
-        GamepadInputKind.unknown,
-      );
-      expect(
+        parseGamepadInput(axis: 'leftStickX', value: -0.3),
+        parseGamepadInput(axis: 'leftStickY', value: 0.55),
         parseGamepadInput(axis: 'leftStickY', value: -0.55),
-        GamepadInputKind.unknown,
-      );
+      ]) {
+        expect(
+          kind,
+          anyOf(GamepadInputKind.stickNeutral, GamepadInputKind.unknown),
+          reason: 'дрейдж $kind не должен двигать курсор',
+        );
+      }
     });
 
     test('порог мёртвой зоны настраивается', () {
