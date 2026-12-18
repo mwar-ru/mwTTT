@@ -114,3 +114,27 @@ const int kStickRepeatIntervalMs = 160;
 
 /// Порог мёртвой зоны по умолчанию (типичный для джойстиков).
 const double kGamepadDeadZone = 0.6;
+
+/// Состояние подключения контроллера.
+///
+/// Плагин gamepads сообщает об устройствах только через [Gamepads.onConnected],
+/// а контроллеры, подключённые ДО запуска приложения, нужно дополнительно
+/// запросить методом list. Без этого на Windows геймпад, включённый раньше
+/// окна, выглядит «не работающим», хотя события потом приходят.
+class GamepadStatus {
+  const GamepadStatus({this.connected = false, this.name});
+
+  /// Хотя бы один контроллер виден приложению.
+  final bool connected;
+
+  /// Имя контроллера так, как его называет ОС (может быть null).
+  final String? name;
+
+  /// Короткая строка для интерфейса: по ней видно, дошёл ли контроллер
+  /// до приложения вообще.
+  String describe() {
+    if (!connected) return 'Геймпад: не найден';
+    final name = this.name;
+    return name == null || name.isEmpty ? 'Геймпад: подключён' : 'Геймпад: $name';
+  }
+}

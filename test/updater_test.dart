@@ -1,0 +1,129 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:mwttt/updater.dart';
+
+void main() {
+  group('разбор тега релиза', () {
+    test('префикс v отбрасывается', () {
+      expect(versionFromTag('v0.4.0'), '0.4.0');
+      expect(versionFromTag('V1.2.3'), '1.2.3');
+    });
+
+    test('тег без префикса остаётся версией', () {
+      expect(versionFromTag('0.4.0'), '0.4.0');
+    });
+
+    test('buildsuffix +9 не мешает', () {
+      expect(versionFromTag('v0.4.0+9'), '0.4.0+9');
+    });
+
+    test('пустое и не-версионное значение — null', () {
+      expect(versionFromTag(null), isNull);
+      expect(versionFromTag(''), isNull);
+      expect(versionFromTag('   '), isNull);
+      expect(versionFromTag('v'), isNull);
+      // Тег не по шаблону версии версией не считается.
+      expect(versionFromTag('release-2'), isNull);
+      expect(versionFromTag('beta'), isNull);
+    });
+  });
+
+  group('сравнение версий', () {
+    test('старшая версия больше младшей', () {
+      expect(compareVersions('0.4.0', '0.3.1'), greaterThan(0));
+      expect(compareVersions('1.0.0', '0.9.9'), greaterThan(0));
+      expect(compareVersions('0.3.1', '0.4.0'), lessThan(0));
+    });
+
+    test('отсутствие частей приравнивается к нулю', () {
+      expect(compareVersions('1.0', '1.0.0'), 0);
+      expect(compareVersions('1', '1.0.0'), 0);
+      expect(compareVersions('v1.2', '1.2.0'), 0);
+    });
+
+    test('сравнение учитывает каждую позицию', () {
+      expect(compareVersions('0.4.1', '0.4.0'), greaterThan(0));
+      expect(compareVersions('0.4.0', '0.4.0'), 0);
+    });
+  });
+
+  group('наличие обновления', () {
+    test('релиз новее текущей версии — обновление есть', () {
+      expect(
+        isUpdateAvailable(latestTag: 'v0.5.0', currentVersion: '0.4.0'),
+        isTrue,
+      );
+    });
+
+    test('текущая или более старая версия — обновления нет', () {
+      expect(
+        isUpdateAvailable(latestTag: 'v0.4.0', currentVersion: '0.4.0'),
+        isFalse,
+      );
+      expect(
+        isUpdateAvailable(latestTag: 'v0.3.0', currentVersion: '0.4.0'),
+        isFalse,
+      );
+    });
+
+    test('нераспознанный тег не считается обновлением', () {
+      expect(
+        isUpdateAvailable(latestTag: null, currentVersion: '0.4.0'),
+        isFalse,
+      );
+      expect(
+        isUpdateAvailable(latestTag: 'beta', currentVersion: '0.4.0'),
+        isFalse,
+      );
+    });
+  });
+
+  group('открытие ссылки', () {
+    test('артиcmd для Windows открывает браузер по умолчанию', () {
+      final args = openUrlArguments('https://example.com/r');
+      expect(args, <String>['/c', 'start', '', 'https://example.com/r']);
+    });
+  });
+
+  group('конфигурация', () {
+    test('kAppVersion совпадает с pubspec.yaml', () {
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final match = RegExp(
+        r'^version:\s*(\d+\.\d+\.\d+)\+',
+        multiLine: true,
+      ).firstMatch(pubspec);
+
+      expect(match, isNotNull, reason: 'в pubspec.yaml нет версии вида 0.0.0+N');
+      expect(
+        match!.group(1),
+        kAppVersion,
+        reason: 'kAppVersion в lib/updater.dart расходится с pubspec.yaml',
+      );
+    });
+
+    test('проверка обновлений включена только на Windows', () {
+      final previous = debugDefaultTargetPlatformOverride;
+      try {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        expect(kSupportsUpdateCheck, isTrue);
+
+        debugDefaultTargetPlatformOverride = TargetPlatform.android;
+        expect(kSupportsUpdateCheck, isFalse);
+
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        expect(kSupportsUpdateCheck, isFalse);
+      } finally {
+        debugDefaultTargetPlatformOverride = previous;
+      }
+    });
+
+    test('API-адрес указывает на релизы проекта', () {
+      expect(
+        kLatestReleaseUri.toString(),
+        'https://api.github.com/repos/mwar-ru/mwTTT/releases/latest',
+      );
+    });
+  });
+}

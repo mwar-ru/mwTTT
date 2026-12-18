@@ -12,10 +12,21 @@ import 'package:gamepads/gamepads.dart' as gp;
 
 import 'gamepad.dart';
 
-/// Поток нейтральных событий геймпада.
+/// Поток событий геймпада и его состояния подключения.
 abstract class GamepadSource {
   /// Нейтрализованные нажатия кнопок и отклонения стиков.
   Stream<GamepadInputKind> get inputs;
+
+  /// Подключение/отключение контроллеров (для диагностики в UI).
+  Stream<GamepadStatus> get status;
+
+  /// Запросить уже подключённые контроллеры.
+  ///
+  /// Плагин по своей документации сообщает об устройствах, подключённых
+  /// ПОСЛЕ старта приложения; те, что были включены раньше, нужно получить
+  /// методом list. Без вызова этого метода геймпад на Windows/Android
+  /// может не появиться до первого переподключения.
+  Future<void> prime();
 
   void dispose();
 }
@@ -26,11 +37,41 @@ abstract class GamepadSource {
 /// в тестах и на платформах без контроллера это безопасно.
 class PluginGamepadSource implements GamepadSource {
   Stream<GamepadInputKind>? _inputs;
+  Stream<GamepadStatus>? _status;
 
   @override
   Stream<GamepadInputKind> get inputs {
     return _inputs ??= gp.Gamepads.normalizedEvents.map(_normalize);
   }
+
+  @override
+  Stream<GamepadStatus> get status {
+    return _status ??=
+        gp.Gamepads.connectionEvents.map(
+          (event) => GamepadStatus(
+            connected: event.type == gp.GamepadConnectionEventType.connected,
+            name: event.name,
+          ),
+        );
+  }
+
+  @override
+  Future<void> prime() async {
+    try {
+      // Устройства, подключённые до запуска приложения.
+      final pads = await gp.Gamepads.list();
+      if (pads.isEmpty) return;
+      final first = pads.first;
+      _statusController.add(
+        GamepadStatus(connected: true, name: first.name),
+      );
+    } catch (_) {
+      // Платформы без реализации или отсутствие контроллера — не фатально.
+    }
+  }
+
+  final StreamController<GamepadStatus> _statusController =
+      StreamController<GamepadStatus>.broadcast();
 
   /// Нормализованное событие плагина -> нейтральный [GamepadInputKind].
   ///
@@ -49,8 +90,10 @@ class PluginGamepadSource implements GamepadSource {
   @override
   void dispose() {
     // Подписка на normalizedEvents отписывается самим потоком плагина;
-    // отдельного ресурса здесь нет.
+    // здесь закрывается только собственный контроллер статуса.
     _inputs = null;
+    _status = null;
+    _statusController.close();
   }
 }
 
@@ -59,12 +102,27 @@ class FakeGamepadSource implements GamepadSource {
   final StreamController<GamepadInputKind> _controller =
       StreamController<GamepadInputKind>.broadcast();
 
+  final StreamController<GamepadStatus> _statusController =
+      StreamController<GamepadStatus>.broadcast();
+
   /// Смоделировать нажатие (например, GamepadInputKind.confirm).
   void emit(GamepadInputKind kind) => _controller.add(kind);
+
+  /// Смоделировать подключение контроллера.
+  void emitStatus(GamepadStatus status) => _statusController.add(status);
 
   @override
   Stream<GamepadInputKind> get inputs => _controller.stream;
 
   @override
-  void dispose() => _controller.close();
+  Stream<GamepadStatus> get status => _statusController.stream;
+
+  @override
+  Future<void> prime() async {}
+
+  @override
+  void dispose() {
+    _controller.close();
+    _statusController.close();
+  }
 }

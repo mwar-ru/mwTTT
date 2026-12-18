@@ -5,12 +5,35 @@ import 'package:mwttt/gamepad.dart';
 import 'package:mwttt/gamepad_source.dart';
 import 'package:mwttt/main.dart';
 import 'package:mwttt/sound.dart';
+import 'package:mwttt/updater.dart';
 
 /// Звук в тестах не нужен: плеер без аудиоустройства только мешает.
 /// Геймпад тоже подставляется — реальный плагин в тестах не работает.
-Widget app({FakeGamepadSource? gamepad}) => TicTacToeApp(
+/// Проверка обновлений по умолчанию выключена: сеть в тестах не нужна.
+Widget app({
+  FakeGamepadSource? gamepad,
+  UpdateChecker? updateChecker,
+}) => TicTacToeApp(
       soundPlayer: SilentSoundPlayer(),
       gamepadSource: gamepad ?? FakeGamepadSource(),
+      updateChecker: updateChecker ?? _NoUpdateChecker(),
+    );
+
+/// Обновлений нет: сеть не дёргаем.
+class _NoUpdateChecker implements UpdateChecker {
+  @override
+  Future<ReleaseInfo?> check() async => null;
+}
+
+/// Проверка обновлений, включённая принудительно: по умолчанию она
+/// работает только на Windows, а тесты гоняются на linux-раннере.
+///
+/// Ключ [debugDefaultTargetPlatformOverride] подменяет платформу, поэтому
+/// плашку можно проверить на любой ОС.
+Widget appWithUpdate({required ReleaseInfo release}) => TicTacToeApp(
+      soundPlayer: SilentSoundPlayer(),
+      gamepadSource: FakeGamepadSource(),
+      updateChecker: FakeUpdateChecker(release),
     );
 
 void main() {
@@ -163,6 +186,68 @@ void main() {
     // яркость ~0.026): контраст не должен быть близок к нулю.
     expect(x, greaterThan(0.5));
     expect(o, greaterThan(0.5));
+  });
+
+  testWidgets('подключённый геймпад виден в статусе', (tester) async {
+    final gamepad = FakeGamepadSource();
+    await tester.pumpWidget(app(gamepad: gamepad));
+
+    // До подключения контроллера статус сообщает об отсутствии.
+    expect(find.text('Геймпад: не найден'), findsOneWidget);
+
+    gamepad.emitStatus(const GamepadStatus(connected: true, name: 'Xbox 360'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Геймпад: Xbox 360'), findsOneWidget);
+  });
+
+  testWidgets('при отсутствии обновлений плашка не показывается', (tester) async {
+    await tester.pumpWidget(app());
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('update-banner')), findsNothing);
+  });
+
+  testWidgets('релиз новее текущей версии показывает плашку обновления', (tester) async {
+    // Платформа подменяется на Windows: без неё проверка выключена.
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    await tester.pumpWidget(
+      appWithUpdate(
+        release: const ReleaseInfo(
+          tagName: 'v9.9.9',
+          url: 'https://github.com/mwar-ru/mwTTT/releases/tag/v9.9.9',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('update-banner')), findsOneWidget);
+    expect(find.text('Вышло обновление v9.9.9'), findsOneWidget);
+
+    // Плашку можно скрыть.
+    await tester.tap(find.byKey(const Key('update-dismiss')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('update-banner')), findsNothing);
+  });
+
+  testWidgets('текущая версия в релизе не предлагает обновление', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    await tester.pumpWidget(
+      appWithUpdate(
+        release: ReleaseInfo(
+          tagName: 'v$kAppVersion',
+          url: 'https://github.com/mwar-ru/mwTTT/releases',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('update-banner')), findsNothing);
   });
 
   testWidgets('победа по строке отображается и блокирует ходы', (tester) async {

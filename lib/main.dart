@@ -8,6 +8,7 @@ import 'game.dart';
 import 'gamepad.dart';
 import 'gamepad_source.dart';
 import 'sound.dart';
+import 'updater.dart';
 
 /// Цвета символов на клетке.
 ///
@@ -16,10 +17,18 @@ import 'sound.dart';
 const Color kMarkXColor = Color(0xFFFFFFFF);
 const Color kMarkOColor = Color(0xFFFFB300);
 
+/// Акцент плашки обновления.
+const Color kUpdateAccent = Color(0xFF4DD0E1);
+
 void main() => runApp(const TicTacToeApp());
 
 class TicTacToeApp extends StatelessWidget {
-  const TicTacToeApp({super.key, this.soundPlayer, this.gamepadSource});
+  const TicTacToeApp({
+    super.key,
+    this.soundPlayer,
+    this.gamepadSource,
+    this.updateChecker,
+  });
 
   /// Плеер звуков; по умолчанию — audioplayers.
   /// В тестах подставляется SilentSoundPlayer.
@@ -28,6 +37,9 @@ class TicTacToeApp extends StatelessWidget {
   /// Источник событий геймпада; по умолчанию — плагин gamepads.
   /// В тестах подставляется FakeGamepadSource.
   final GamepadSource? gamepadSource;
+
+  /// Проверка обновлений; по умолчанию — GitHub Releases (только Windows).
+  final UpdateChecker? updateChecker;
 
   @override
   Widget build(BuildContext context) {
@@ -42,7 +54,11 @@ class TicTacToeApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: HomePage(soundPlayer: soundPlayer, gamepadSource: gamepadSource),
+      home: HomePage(
+        soundPlayer: soundPlayer,
+        gamepadSource: gamepadSource,
+        updateChecker: updateChecker,
+      ),
     );
   }
 }
@@ -52,13 +68,22 @@ class TicTacToeApp extends StatelessWidget {
 /// Управление мышью/тапом и клавиатурой равноправны: стрелки двигают
 /// курсор, Enter или Space ставят текущий символ.
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.soundPlayer, this.gamepadSource});
+  const HomePage({
+    super.key,
+    this.soundPlayer,
+    this.gamepadSource,
+    this.updateChecker,
+  });
 
   /// Внешний плеер звуков (для тестов); null — создать AudioplayersSoundPlayer.
   final SoundPlayer? soundPlayer;
 
   /// Внешний источник геймпада (для тестов); null — PluginGamepadSource.
   final GamepadSource? gamepadSource;
+
+  /// Внешняя проверка обновлений (для тестов); null — GithubUpdateChecker
+  /// на Windows и ничего на остальных платформах.
+  final UpdateChecker? updateChecker;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -82,6 +107,22 @@ class _HomePageState extends State<HomePage> {
       widget.gamepadSource ?? PluginGamepadSource();
 
   StreamSubscription<GamepadInputKind>? _gamepadSub;
+  StreamSubscription<GamepadStatus>? _gamepadStatusSub;
+
+  /// Состояние контроллера для диагностики в интерфейсе.
+  GamepadStatus _gamepadStatus = const GamepadStatus();
+
+  /// Найденный релиз новее текущего; null — обновлений нет.
+  ReleaseInfo? _update;
+
+  /// Идёт запрос к GitHub (плашка «проверяем…» не показывается).
+  bool _checkingUpdate = false;
+
+  /// Проверка закрыта пользователем — больше не предлагаем.
+  bool _updateDismissed = false;
+
+  /// Источник проверок: внедрённый (тесты) или GitHub по умолчанию.
+  UpdateChecker get _checker => widget.updateChecker ?? GithubUpdateChecker();
 
   /// Автоповтор при удержании стика: таймер первого срабатывания и таймер
   /// интервала. Сбрасываются, когда стик вернулся в мёртвую зону.
@@ -95,6 +136,36 @@ class _HomePageState extends State<HomePage> {
   void initState() {
     super.initState();
     _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);
+    _gamepadStatusSub = _gamepad.status.listen(_onGamepadStatus);
+    _gamepad.prime();
+    _checkForUpdate();
+  }
+
+  /// Подключение/отключение контроллера — только для диагностики.
+  void _onGamepadStatus(GamepadStatus status) {
+    if (!mounted) return;
+    setState(() => _gamepadStatus = status);
+  }
+
+  /// Спросить GitHub Releases: на Windows это единственный путь обновления.
+  /// Любая ошибка молча игнорируется — игра не должна зависеть от сети.
+  Future<void> _checkForUpdate() async {
+    if (!kSupportsUpdateCheck) return;
+
+    setState(() => _checkingUpdate = true);
+    final release = await _checker.check();
+    if (!mounted) return;
+
+    final available = release != null &&
+        isUpdateAvailable(
+          latestTag: release.tagName,
+          currentVersion: kAppVersion,
+        );
+
+    setState(() {
+      _checkingUpdate = false;
+      _update = available ? release : null;
+    });
   }
 
   @override
@@ -102,6 +173,7 @@ class _HomePageState extends State<HomePage> {
     _stickInitialTimer?.cancel();
     _stickRepeatTimer?.cancel();
     _gamepadSub?.cancel();
+    _gamepadStatusSub?.cancel();
     _sound.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -210,6 +282,13 @@ class _HomePageState extends State<HomePage> {
         _game = Game.newGame();
         _cursor = 4;
       });
+
+  /// Закрыть плашку обновления до следующего запуска.
+  void _dismissUpdate() => setState(() => _updateDismissed = true);
+
+  /// Плашку видно только если найден релиз и пользователь её не скрыл.
+  bool get _showUpdateBanner =>
+      _update != null && !_updateDismissed && !_checkingUpdate;
 
   /// Обработка клавиш: стрелки, Enter/Space, R для новой партии.
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
@@ -321,7 +400,15 @@ class _HomePageState extends State<HomePage> {
                         },
                       ),
                     ),
-                    const SizedBox(height: 18),
+                    const SizedBox(height: 12),
+                    if (_showUpdateBanner) ...<Widget>[
+                      _UpdateBanner(
+                        release: _update!,
+                        onDismiss: _dismissUpdate,
+                      ),
+                      const SizedBox(height: 6),
+                    ],
+                    const SizedBox(height: 6),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
@@ -337,6 +424,19 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    // Статус контроллера: по нему видно, дошёл ли геймпад
+                    // до приложения (на Windows события идут только при
+                    // фокусе окна).
+                    Text(
+                      _gamepadStatus.describe(),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _gamepadStatus.connected
+                            ? kUpdateAccent
+                            : Colors.white30,
+                      ),
+                    ),
                     const SizedBox(height: 10),
                     const Text(
                       'Клавиатура: стрелки — выбор клетки, Enter/Space — ход, R — заново, M — звук.\n'
@@ -351,6 +451,53 @@ class _HomePageState extends State<HomePage> {
           ),
         ),
       );
+  }
+}
+
+/// Плашка «вышло обновление» со ссылкой на страницу релиза.
+///
+/// Ссылка открывается в браузере; автоматической установки нет — для
+/// Windows-приложения без MSI-установщика это единственный честный путь.
+class _UpdateBanner extends StatelessWidget {
+  const _UpdateBanner({required this.release, required this.onDismiss});
+
+  final ReleaseInfo release;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      key: const Key('update-banner'),
+      color: kUpdateAccent.withValues(alpha: 0.12),
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        child: Row(
+          children: <Widget>[
+            const Icon(Icons.system_update_alt, size: 20, color: kUpdateAccent),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Вышло обновление ${release.tagName}',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ),
+            TextButton(
+              key: const Key('update-open'),
+              onPressed: () => openReleaseUrl(release.url),
+              child: const Text('Скачать'),
+            ),
+            IconButton(
+              key: const Key('update-dismiss'),
+              visualDensity: VisualDensity.compact,
+              onPressed: onDismiss,
+              icon: const Icon(Icons.close, size: 16),
+              tooltip: 'Скрыть',
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
