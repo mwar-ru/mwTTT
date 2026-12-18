@@ -147,14 +147,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey<int>(3)));
     await tester.pumpAndSettle();
 
-    Color colorOf(String text) => tester
+    // Относительная яркость символа (0.0..1.0) — по ней сравниваем
+    // различимость X и O на тёмной клетке.
+    double luminanceOf(String text) => tester
         .widget<Text>(find.text(text))
         .style!
         .color!
         .computeLuminance();
 
-    final x = colorOf('X');
-    final o = colorOf('O');
+    final x = luminanceOf('X');
+    final o = luminanceOf('O');
 
     expect(x, isNot(o), reason: 'X и O должны различаться по яркости');
     // Оба символа читаемы на тёмной клетке (#2A2A33, относительная
