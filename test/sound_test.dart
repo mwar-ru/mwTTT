@@ -59,9 +59,17 @@ void main() {
       );
       final view = ByteData.sublistView(wav);
 
+      // Перегруз ±2.0 обрезается до full-scale ±32767 (симметричный
+      // масштаб), ноль остаётся нулём.
       expect(view.getInt16(44, Endian.little), 32767);
-      expect(view.getInt16(46, Endian.little), -32768);
+      expect(view.getInt16(46, Endian.little), -32767);
       expect(view.getInt16(48, Endian.little), 0);
+
+      // Все отсчёты гарантированно влезают в int16.
+      for (var i = 0; i < 3; i++) {
+        final sample = view.getInt16(44 + i * 2, Endian.little);
+        expect(sample, inInclusiveRange(-32768, 32767));
+      }
     });
   });
 

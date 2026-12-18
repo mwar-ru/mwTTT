@@ -120,7 +120,9 @@ class WavSynth {
     bytes.setUint32(40, dataBytes, Endian.little);
 
     for (var i = 0; i < samples.length; i++) {
-      final value = (samples[i].clamp(-1.0, 1.0) * 32767).round();
+      // Симметричный full-scale: ±32767. Явный clamp в диапазон int16
+      // страхует от переполнения setInt16 при округлении.
+      final value = (samples[i].clamp(-1.0, 1.0) * 32767).round().clamp(-32768, 32767);
       bytes.setInt16(44 + i * 2, value, Endian.little);
     }
     return bytes.buffer.asUint8List();
