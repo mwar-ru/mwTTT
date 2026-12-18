@@ -188,8 +188,11 @@ class _HomePageState extends State<HomePage> {
       unawaited(_gamepad.prime());
       // Windows отдаёт устройства Windows.Gaming.Input только когда окно
       // в фокусе: перепрашиваем список периодически и при возврате фокуса.
-      if (_gamepad is PluginGamepadSource) {
-        (_gamepad as PluginGamepadSource).startPolling();
+      // Локальная переменная вместо поля — тогда is-check промоутит тип,
+      // и приведение не требуется (analyzer ругался на unnecessary_cast).
+      final gamepad = _gamepad;
+      if (gamepad is PluginGamepadSource) {
+        gamepad.startPolling();
       }
       _appLifecycle = AppLifecycleListener(onResume: _onAppResumed);
       WidgetsBinding.instance.addObserver(_appLifecycle!);
@@ -230,8 +233,9 @@ class _HomePageState extends State<HomePage> {
 
   /// Окно получило фокус: перепрашиваем список контроллеров.
   void _onAppResumed() {
-    if (_gamepad is PluginGamepadSource) {
-      unawaited((_gamepad as PluginGamepadSource).prime());
+    final gamepad = _gamepad;
+    if (gamepad is PluginGamepadSource) {
+      unawaited(gamepad.prime());
     }
   }
 
