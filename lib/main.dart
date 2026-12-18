@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui';
 
@@ -26,7 +27,14 @@ void main() {
   WidgetsFlutterBinding.ensureInitialized();
 
   // Пустое окно вместо ошибки — худший сценарий: пользователь не знает,
-  // что произошло. Любое падение показываем на экране.
+  // что произошло. Любое падение показываем на экране, а не только в логе:
+  // в release-сборке Windows консоль рядом с EXE никто не открывает.
+  ErrorWidget.builder = (details) => CrashScreen(
+        title: 'Ошибка интерфейса',
+        error: details.exception,
+        stack: details.stack,
+      );
+
   FlutterError.onError = (details) {
     FlutterError.presentError(details);
     _reportStartupError(details.exception, details.stack);
@@ -40,11 +48,139 @@ void main() {
   runApp(const TicTacToeApp());
 }
 
-/// Печатает ошибку в консоль; в release-сборке Windows это видно в терминале,
-/// запущенного рядом с EXE.
+/// Печатает ошибку в консоль (видна при запуске EXE из терминала) и
+/// дублирует её в файл.
+///
+/// Файл нужен потому, что в release-сборке консоль рядом с EXE никто не
+/// открывает: без лога «пустое окно» остаётся необъяснимым.
 void _reportStartupError(Object error, StackTrace? stack) {
   debugPrint('mwTTT: ошибка времени выполнения: $error');
   if (stack != null) debugPrint(stack.toString());
+  CrashLog.write(error: error, stack: stack);
+}
+
+/// Файл падений приложения.
+///
+/// Пишется вне каталога установки (в Program Files писать может не быть
+/// прав), путь вычисляется по переменным окружения с запасными вариантами.
+class CrashLog {
+  const CrashLog._();
+
+  /// Каталог, доступный на запись, или null.
+  static Directory? get _dir {
+    for (final candidate in <String?>[
+      Platform.environment['LOCALAPPDATA'], // Windows
+      Platform.environment['XDG_DATA_HOME'],
+      Platform.environment['HOME'],
+    ]) {
+      if (candidate == null || candidate.isEmpty) continue;
+      try {
+        final dir = Directory('$candidate${Platform.pathSeparator}mwTTT');
+        if (!dir.existsSync()) dir.createSync(recursive: true);
+        return dir;
+      } catch (_) {
+        // Каталог недоступен — пробуем следующий.
+      }
+    }
+    try {
+      return Directory.systemTemp;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Путь к файлу лога (для подсказки в интерфейсе и для тестов).
+  static String? get path {
+    final dir = _dir;
+    return dir == null ? null : '${dir.path}${Platform.pathSeparator}crash.log';
+  }
+
+  /// Дописать ошибку в файл. Никогда не бросает исключений: логирование
+  /// не должно ронять приложение, которое уже падает.
+  static void write({required Object error, StackTrace? stack}) {
+    try {
+      final file = path;
+      if (file == null) return;
+      final buffer = StringBuffer()
+        ..writeln('--- ${DateTime.now().toIso8601String()} ---')
+        ..writeln('version: $kAppVersion')
+        ..writeln('platform: ${defaultTargetPlatform.name}')
+        ..writeln('error: $error')
+        ..writeln(stack?.toString() ?? '(no stack)')
+        ..writeln();
+      File(file).writeAsStringSync(
+        buffer.toString(),
+        mode: FileMode.append,
+        flush: true,
+      );
+    } catch (_) {
+      // Логируем молча: вторичное падение скрыло бы первичную причину.
+    }
+  }
+}
+
+/// Экран вместо пустого окна: показывает причину падения.
+///
+/// Нужен, потому что падение нативного плагина (аудио, геймпад) на Windows
+/// раньше давало просто белое/чёрное окно без единой подсказки.
+class CrashScreen extends StatelessWidget {
+  const CrashScreen({
+    super.key,
+    required this.title,
+    required this.error,
+    this.stack,
+  });
+
+  final String title;
+  final Object error;
+  final StackTrace? stack;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0xFF1B1B22),
+      child: Scaffold(
+        backgroundColor: const Color(0xFF1B1B22),
+        body: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(
+                title,
+                style: const TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFFFF8A80),
+                ),
+              ),
+              const SizedBox(height: 12),
+              SelectableText(
+                '$error',
+                style: const TextStyle(
+                  fontFamily: 'monospace',
+                  fontSize: 13,
+                  color: Colors.white70,
+                ),
+              ),
+              if (stack != null) ...<Widget>[
+                const SizedBox(height: 16),
+                SelectableText(
+                  stack.toString(),
+                  style: const TextStyle(
+                    fontFamily: 'monospace',
+                    fontSize: 11,
+                    color: Colors.white38,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class TicTacToeApp extends StatelessWidget {

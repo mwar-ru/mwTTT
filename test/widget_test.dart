@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -25,6 +27,48 @@ class _NoUpdateChecker implements UpdateChecker {
   @override
   Future<ReleaseInfo?> check() async => null;
 }
+
+/// Экран вместо пустого окна: при падении пользователь должен видеть
+/// причину, а не чёрный прямоугольник. Это ровно тот случай, который
+/// выглядел как «пустое окно» на Windows.
+groupWidgets('экран ошибки', () {
+  testWidgets('CrashScreen показывает текст ошибки', (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: CrashScreen(
+          title: 'Ошибка интерфейса',
+          error: StateError('плагин аудио упал'),
+          stack: StackTrace.current,
+        ),
+      ),
+    );
+
+    expect(find.text('Ошибка интерфейса'), findsOneWidget);
+    expect(find.textContaining('плагин аудио упал'), findsOneWidget);
+  });
+});
+
+groupWidgets('лог падений', () {
+  test('CrashLog.write создаёт файл с версией и платформой', () {
+    CrashLog.write(error: StateError('тестовая ошибка'));
+
+    final file = CrashLog.path;
+    expect(file, isNotNull);
+
+    final content = File(file!).readAsStringSync();
+    expect(content, contains('тестовая ошибка'));
+    expect(content, contains('version: $kAppVersion'));
+    expect(content, contains('platform:'));
+
+    File(file).deleteSync();
+  });
+
+  test('CrashLog.write не бросает исключений', () {
+    // Логирование не должно ронять приложение, которое уже падает.
+    expect(() => CrashLog.write(error: 'строка вместо исключения'),
+        returnsNormally);
+  });
+});
 
 /// Проверка обновлений, включённая принудительно: по умолчанию она
 /// работает только на Windows, а тесты гоняются на linux-раннере.

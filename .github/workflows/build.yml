@@ -294,73 +294,16 @@ jobs:
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
 
-      # Пересобираем .ico из PNG — инструмент генерации может создавать битый файл.
-      # Windows ICO: заголовок 6 байт + Directory entries по 16 байт + PNG-данные.
+      # Пересобираем .ico из PNG-мастера.
+      #
+      # Логика вынесена в tools/build-ico.ps1, а не живёт в YAML: файл ICO
+      # требует РАЗНЫХ форматов записей (PNG только для 256x256, BMP для
+      # остальных), и держать это в отступах YAML хрупко. Именно PNG-записи
+      # для малых размеров давали «не ту» иконку в Проводнике при верной
+      # иконке внутри окна приложения.
       - name: Rebuild ICO from PNG
         shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Add-Type -AssemblyName System.Drawing
-          
-          $src = [System.Drawing.Image]::FromFile("$PWD\assets\icon\app_icon.png")
-          # Полный набор размеров: Explorer под 100/125/150/200% DPI берёт
-          # ближайший размер, и без 20/24/40/64/128 иконка выглядит «не той».
-          $sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
-          $pngData = @()
-          
-          foreach ($sz in $sizes) {
-            $bmp = New-Object System.Drawing.Bitmap($sz, $sz)
-            $g = [System.Drawing.Graphics]::FromImage($bmp)
-            $g.InterpolationMode = 'HighQualityBicubic'
-            $g.DrawImage($src, 0, 0, $sz, $sz)
-            $g.Dispose()
-            
-            $ms = New-Object System.IO.MemoryStream
-            $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-            $pngData += ,@{ Size = $sz; Data = $ms.ToArray() }
-            $ms.Dispose()
-            $bmp.Dispose()
-          }
-          $src.Dispose()
-          
-          # Собираем ICO: header + directory + data
-          $count = $pngData.Count
-          $headerSize = 6
-          $dirSize = $count * 16
-          $stream = New-Object System.IO.MemoryStream
-          $writer = New-Object System.IO.BinaryWriter($stream)
-          
-          # ICONDIR: reserved(2) + type(2) + count(2)
-          $writer.Write([UInt16]0)
-          $writer.Write([UInt16]1)
-          $writer.Write([UInt16]$count)
-          
-          $offset = $headerSize + $dirSize
-          foreach ($entry in $pngData) {
-            $w = if ($entry.Size -ge 256) { 0 } else { $entry.Size }
-            $h = if ($entry.Size -ge 256) { 0 } else { $entry.Size }
-            $writer.Write([Byte]$w)
-            $writer.Write([Byte]$h)
-            $writer.Write([Byte]0)  # color count
-            $writer.Write([Byte]0)  # reserved
-            $writer.Write([UInt16]1) # planes
-            $writer.Write([UInt16]32) # bit count
-            $writer.Write([UInt32]$entry.Data.Length)
-            $writer.Write([UInt32]$offset)
-            $offset += $entry.Data.Length
-          }
-          
-          foreach ($entry in $pngData) {
-            $writer.Write($entry.Data)
-          }
-          
-          $writer.Flush()
-          $outPath = "$PWD\assets\icon\app_icon.ico"
-          [System.IO.File]::WriteAllBytes($outPath, $stream.ToArray())
-          $writer.Dispose()
-          $stream.Dispose()
-          
-          Write-Host "Rebuilt ICO: $((Get-Item $outPath).Length) bytes, $count images"
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-ico.ps1
 
       # Иконка ставится ПОСЛЕ генерации каркаса.
       #
@@ -432,13 +375,27 @@ jobs:
             throw "ICO missing sizes: $($missing -join ', ') (found: $($found -join ', '))"
           }
           Write-Host "ICO size set OK: $($found -join ', ')"
+
+          # Формат каждой записи. По спецификации ICO PNG допустим только для
+          # 256x256; Проводник для малых размеров ждёт BMP/DIB и на PNG-записи
+          # показывает не ту картинку, хотя окно приложения рисует верно.
+          $badFormats = @()
           for ($i = 0; $i -lt $count; $i++) {
             $o = 6 + $i * 16
             $w = $b[$o]; if ($w -eq 0) { $w = 256 }
             $h = $b[$o+1]; if ($h -eq 0) { $h = 256 }
             $size = [BitConverter]::ToUInt32($b, $o + 8)
             $off = [BitConverter]::ToUInt32($b, $o + 12)
-            Write-Host "  ${w}x${h}: $size bytes at offset $off"
+
+            $isPng = ($b[$off] -eq 0x89)   # сигнатура 89 50 4E 47
+            $kind = if ($isPng) { 'PNG' } else { 'BMP' }
+            Write-Host "  ${w}x${h}: $size bytes, $kind, at offset $off"
+
+            if ($isPng -and $w -ne 256) { $badFormats += "$w (PNG, должен быть BMP)" }
+            if (-not $isPng -and $b[$off] -ne 40) { $badFormats += "$w (нет biSize=40)" }
+          }
+          if ($badFormats) {
+            throw "ICO entry has wrong image format: $($badFormats -join '; ')"
           }
 
       - name: Install dependencies

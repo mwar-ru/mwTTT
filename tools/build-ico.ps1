@@ -1,0 +1,185 @@
+﻿# Собирает Windows .ico из PNG-мастера.
+#
+# Почему не PNG-записи для всех размеров: по спецификации ICO изображение
+# внутри может быть PNG только для 256x256. Оболочка Windows (Проводник,
+# ALT+TAB, диспетчер задач) для малых размеров ожидает BMP/DIB-запись и на
+# PNG-записи может показать не ту картинку или дефолтную. Поэтому здесь
+# 16..128 пишутся как BMP (32bpp, BGRA, снизу вверх + AND-маска), а 256 —
+# как PNG (его оболочка и читает, и требует).
+#
+# Использование:
+#   powershell -ExecutionPolicy Bypass -File tools\build-ico.ps1
+#   (необязательно: -Source, -Output, -Sizes)
+
+[CmdletBinding()]
+param(
+  [string]$Source = "$PSScriptRoot\..\assets\icon\app_icon.png",
+  [string]$Output = "$PSScriptRoot\..\assets\icon\app_icon.ico",
+  [int[]]$Sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
+)
+
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Drawing
+
+$srcPath = (Resolve-Path $Source).Path
+$src = [System.Drawing.Image]::FromFile($srcPath)
+
+function New-ResizedBitmap {
+  param([System.Drawing.Image]$Image, [int]$Size)
+
+  $bmp = New-Object System.Drawing.Bitmap($Size, $Size)
+  $g = [System.Drawing.Graphics]::FromImage($bmp)
+  try {
+    $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::HighQuality
+    $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    $g.CompositingQuality = [System.Drawing.Drawing2D.CompositingQuality]::HighQuality
+    # Фон во весь холст: без этого прозрачные края при масштабировании
+    # дают тёмную кайму вокруг дизайна.
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $g.DrawImage($Image, 0, 0, $Size, $Size)
+  } finally {
+    $g.Dispose()
+  }
+  return $bmp
+}
+
+# BMP/DIB-запись для размера $Size из $Bitmap.
+function New-BmpEntry {
+  param([System.Drawing.Bitmap]$Bitmap, [int]$Size)
+
+  $ms = New-Object System.IO.MemoryStream
+  $w = New-Object System.IO.BinaryWriter($ms)
+  try {
+    # BITMAPINFOHEADER: biHeight удваивается — высота XOR-маски плюс AND-маска.
+    $w.Write([UInt32]40)                       # biSize
+    $w.Write([Int32]$Size)                     # biWidth
+    $w.Write([Int32]($Size * 2))               # biHeight
+    $w.Write([UInt16]1)                        # biPlanes
+    $w.Write([UInt16]32)                       # biBitCount
+    $w.Write([UInt32]0)                        # biCompression = BI_RGB
+    $w.Write([UInt32]0)                        # biSizeImage
+    $w.Write([Int32]0)                         # biXPelsPerMeter
+    $w.Write([Int32]0)                         # biYPelsPerMeter
+    $w.Write([UInt32]0)                        # biClrUsed
+    $w.Write([UInt32]0)                        # biClrImportant
+
+    # XOR-маска: BGRA, строки снизу вверх.
+    for ($y = $Size - 1; $y -ge 0; $y--) {
+      for ($x = 0; $x -lt $Size; $x++) {
+        $c = $Bitmap.GetPixel($x, $y)
+        $w.Write([Byte]$c.B)
+        $w.Write([Byte]$c.G)
+        $w.Write([Byte]$c.R)
+        $w.Write([Byte]$c.A)
+      }
+    }
+
+    # AND-маска: 1 бит на пиксель, строка выравнивается по 32 битам.
+    # Прозрачность здесь не нужна (32bpp с альфой), поэтому нули.
+    $andRowBytes = [int]([math]::Ceiling($Size / 32.0) * 4)
+    $andBytes = $andRowBytes * $Size
+    $w.Write((New-Object byte[] $andBytes))
+  } finally {
+    $w.Flush()
+  }
+  return $ms.ToArray()
+}
+
+function New-PngEntry {
+  param([System.Drawing.Bitmap]$Bitmap)
+
+  $ms = New-Object System.IO.MemoryStream
+  try {
+    $Bitmap.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
+  } finally {
+    $ms.Dispose()
+  }
+  return $ms.ToArray()
+}
+
+$pngSize = 256
+$entries = @()
+
+foreach ($sz in $Sizes) {
+  $bmp = New-ResizedBitmap -Image $src -Size $sz
+  try {
+    if ($sz -eq $pngSize) {
+      $data = New-PngEntry -Bitmap $bmp
+    } else {
+      $data = New-BmpEntry -Bitmap $bmp -Size $sz
+    }
+  } finally {
+    $bmp.Dispose()
+  }
+  $entries += [pscustomobject]@{ Size = $sz; Data = $data }
+  # Тернарный оператор не используется: скрипт должен запускаться и под
+  # Windows PowerShell 5.1 (powershell.exe), где его нет.
+  $kind = if ($sz -eq $pngSize) { 'PNG' } else { 'BMP' }
+  Write-Host "  ${sz}x${sz}: $($data.Length) bytes ($kind)"
+}
+$src.Dispose()
+
+# Сборка файла: ICONDIR + ICONDIRENTRY[] + изображения.
+$headerSize = 6
+$dirSize = 16 * $entries.Count
+$stream = New-Object System.IO.MemoryStream
+$writer = New-Object System.IO.BinaryWriter($stream)
+try {
+  $writer.Write([UInt16]0)                        # reserved
+  $writer.Write([UInt16]1)                        # type = ICO
+  $writer.Write([UInt16]$entries.Count)
+
+  $offset = $headerSize + $dirSize
+  foreach ($e in $entries) {
+    # Размер 256 хранится как 0 (байт диапазона 1..255).
+    $w = if ($e.Size -ge 256) { 0 } else { $e.Size }
+    $writer.Write([Byte]$w)
+    $writer.Write([Byte]$w)
+    $writer.Write([Byte]0)                        # color count
+    $writer.Write([Byte]0)                        # reserved
+    $writer.Write([UInt16]1)                      # planes
+    $writer.Write([UInt16]32)                     # bit count
+    $writer.Write([UInt32]$e.Data.Length)
+    $writer.Write([UInt32]$offset)
+    $offset += $e.Data.Length
+  }
+
+  foreach ($e in $entries) {
+    $writer.Write($e.Data)
+  }
+  $writer.Flush()
+
+  $outPath = (Join-Path (Split-Path -Parent $Output) ([System.IO.Path]::GetFileName($Output)))
+  [System.IO.File]::WriteAllBytes($outPath, $stream.ToArray())
+  Write-Host "ICO written: $outPath ($((Get-Item $outPath).Length) bytes, $($entries.Count) images)"
+} finally {
+  $writer.Dispose()
+  $stream.Dispose()
+}
+
+# Проверка результата по заголовку и каталогу записей.
+$bytes = [System.IO.File]::ReadAllBytes($outPath)
+$reserved = [BitConverter]::ToUInt16($bytes, 0)
+$type = [BitConverter]::ToUInt16($bytes, 2)
+$count = [BitConverter]::ToUInt16($bytes, 4)
+if ($reserved -ne 0 -or $type -ne 1 -or $count -ne $entries.Count) {
+  throw "Malformed ICO header: reserved=$reserved type=$type count=$count"
+}
+for ($i = 0; $i -lt $count; $i++) {
+  $o = 6 + $i * 16
+  $bw = $bytes[$o]; if ($bw -eq 0) { $bw = 256 }
+  $size = [BitConverter]::ToUInt32($bytes, $o + 8)
+  $off = [BitConverter]::ToUInt32($bytes, $o + 12)
+  if ($off + $size -gt $bytes.Length) {
+    throw "ICO entry $i points past end of file (offset=$off size=$size)"
+  }
+  # PNG-запись начинается с сигнатуры 89 50 4E 47, BMP-запись — с biSize=40.
+  $magic = $bytes[$off]
+  $kind = if ($bytes[$off] -eq 0x89) { 'PNG' } else { 'BMP' }
+  Write-Host "  entry ${bw}x${bw}: $size bytes, $kind"
+  if ($kind -ne 'PNG' -and $magic -ne 40) {
+    throw "ICO entry $i has unexpected format byte $magic"
+  }
+}
+Write-Host 'ICO structure verified.'
