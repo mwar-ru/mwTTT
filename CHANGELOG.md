@@ -4,6 +4,27 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 проект придерживается [семантического версионирования](https://semver.org/lang/ru/).
 
+## [0.3.1] - 2026-12-18
+
+### Fixed
+- **Иконка Windows не совпадала с Android.** `.ico` собирался из
+  `assets/icon/app_icon.svg`, а это глиф **без фона** (87% прозрачных пикселей),
+  тогда как Android-мипмапы и `app_icon.png` — полный дизайн с подложкой.
+  `.ico` перегенерирован из `app_icon.png` (единый источник правды), что даёт
+  одинаковую иконку на всех платформах.
+- **Имя APK в релизе.** `app-release.apk` переименован в `mwttt-android.apk`
+  — по образцу `mwttt-windows.zip` и `mwttt-linux.tar.gz`.
+
+### Added
+- CI-шаг *Inspect icon asset*: проверка заголовка `.ico` (`reserved`, `type`,
+  количество изображений и размеры) до сборки Windows — битый заголовок
+  молча даёт дефолтную иконку в Explorer.
+
+### Changed
+- Версия 0.3.1+8. README: раздел «Иконка» приведён в соответствие с workflow
+  (`resources\app_icon.ico` вместо `Runner.ico`), добавлена таблица имён
+  артефактов релиза.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

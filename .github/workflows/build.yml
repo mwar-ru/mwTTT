@@ -129,11 +129,19 @@ jobs:
       - name: Build APK
         run: flutter build apk --release
 
+      # app-release.apk ничего не говорит пользователю, поэтому артефакт
+      # переименовываем в mwttt-android.apk — по образцу остальных платформ.
+      - name: Prepare APK with a meaningful name
+        run: |
+          mkdir -p dist
+          cp -f build/app/outputs/flutter-apk/app-release.apk dist/mwttt-android.apk
+          ls -l dist
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: mwttt-android
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: dist/mwttt-android.apk
 
   linux:
     name: Linux
@@ -257,6 +265,31 @@ jobs:
             Write-Host '::warning::resource.h not found'
           }
 
+      # Валидность .ico проверяем по заголовку ДО сборки: если reserved/type/
+      # количество изображений не верны, Explorer покажет дефолтную иконку,
+      # хотя окно приложения её отрисует.
+      - name: Inspect icon asset
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ico = 'assets\icon\app_icon.ico'
+          $b = [System.IO.File]::ReadAllBytes($ico)
+          $reserved = [BitConverter]::ToUInt16($b, 0)
+          $type = [BitConverter]::ToUInt16($b, 2)
+          $count = [BitConverter]::ToUInt16($b, 4)
+          Write-Host "ICO: $($b.Length) bytes, reserved=$reserved, type=$type (1=ICO), images=$count"
+          if ($reserved -ne 0 -or $type -ne 1 -or $count -lt 1) {
+            throw "Malformed ICO header: reserved=$reserved type=$type count=$count"
+          }
+          for ($i = 0; $i -lt $count; $i++) {
+            $o = 6 + $i * 16
+            $w = $b[$o]; if ($w -eq 0) { $w = 256 }
+            $h = $b[$o+1]; if ($h -eq 0) { $h = 256 }
+            $size = [BitConverter]::ToUInt32($b, $o + 8)
+            $off = [BitConverter]::ToUInt32($b, $o + 12)
+            Write-Host "  ${w}x${h}: $size bytes at offset $off"
+          }
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -312,4 +345,4 @@ jobs:
           files: |
             dist/mwttt-windows.zip
             dist/mwttt-linux.tar.gz
-            dist/app-release.apk
+            dist/mwttt-android.apk

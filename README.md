@@ -17,11 +17,11 @@
 
 ## Платформы
 
-| Платформа | Сборка |
+| Платформа | Сборка | Артефакт в релизе |
 |---|---|
-| Windows | `flutter build windows --release` |
-| Linux | `flutter build linux --release` |
-| Android | `flutter build apk` |
+| Windows | `flutter build windows --release` | `mwttt-windows.zip` |
+| Linux | `flutter build linux --release` | `mwttt-linux.tar.gz` |
+| Android | `flutter build apk --release` | `mwttt-android.apk` |
 
 ## Структура
 
@@ -74,15 +74,30 @@ test/                  — юнит-тесты логики, синтеза, г�
 
 В `assets/icon/` лежат исходник и производные:
 
-- `app_icon.svg` — векторная схема;
-- `app_icon.png` (1024×1024) и `app_icon_512.png` (512×512);
-- `app_icon.ico` — размеры 16…256 для Windows;
-- `android/mipmap-*/ic_launcher.png` — 48…192 для Android.
+- `app_icon.png` (1024×1024) — **единый источник правды**: полный дизайн с фоном;
+- `app_icon_512.png` (512×512) — для Linux-бандла;
+- `app_icon.ico` — размеры 16…256 для Windows, собирается из `app_icon.png`;
+- `android/mipmap-*/ic_launcher.png` — 48…192 для Android;
+- `app_icon.svg` — только векторный глиф (кrestики/нолики) **без фона**.
+
+> [!IMPORTANT]
+> `.ico` обязан собираться из `app_icon.png`, а не из `app_icon.svg`: SVG —
+> это прозрачный глиф без подложки, и Windows-иконка получалась бы пустой
+> и отличалась от Android-лаунчера.
 
 Платформенные каталоги генерируются в CI, поэтому иконки подставляет отдельный
-шаг workflow (*Apply app icon*): Windows — `Runner.ico` в каталоге `resources`,
-Android — `mipmap-*/ic_launcher.png`, Linux — `data/icon.png` плюс правка
-ключа `Icon=` в `.desktop`-файле бандла.
+шаг workflow (*Apply app icon*):
+
+- **Windows** — `resources\app_icon.ico`. Шаблон Flutter 3.50 сам провязывает
+  иконку (`resource.h` c `IDI_APP_ICON` и `Runner.rc`), поэтому достаточно
+  подменить именно этот файл; правки `.rc`/`.cpp` не нужны (в Win32 нет
+  глобальной функции `SetIcon`).
+- **Android** — `mipmap-*/ic_launcher.png`.
+- **Linux** — `data/icon.png` плюс правка ключа `Icon=` в `.desktop`-файле бандла.
+
+Перед сборкой Windows-шаг *Inspect icon asset* проверяет заголовок `.ico`
+(`reserved`, `type`, количество изображений) — битый заголовок даёт дефолтную
+иконку в Explorer при корректно отрисованном окне.
 
 ## Платформенные каталоги
 
