@@ -160,63 +160,22 @@ jobs:
           echo 'sign_enabled=true' >> "$GITHUB_ENV"
 
       # build.gradle правится только при включённой подписи: без ключа
-      # ссылка на key.properties уронила бы сборку.
+      # ссылка на key.properties уронила бы сборку. Логика вынесена в
+      # tools/wire-signing.py — встраивать Python в YAML хрупко (отступы,
+      # кавычки, heredoc) и ломает разбор самого workflow.
       - name: Wire signing config into build.gradle
         if: env.sign_enabled == 'true'
         run: |
           gradle=android/app/build.gradle
-          if [ ! -f "$gradle" ]; then
-            echo '::error::android/app/build.gradle не найден'
+          if [ ! -f "$gradle" ] && [ ! -f android/app/build.gradle.kts ]; then
+            echo '::error::android/app/build.gradle(.kts) не найден'
             exit 1
           fi
 
-          python3 - "$gradle" <<'PY'
-          import re
-          import sys
+          target="$gradle"
+          [ -f "$target" ] || target=android/app/build.gradle.kts
 
-          path = sys.argv[1]
-          text = open(path, encoding='utf-8').read()
-
-          if 'signingConfigs' in text:
-              print('signing config уже есть — пропускаем')
-              raise SystemExit(0)
-
-          header = '''    signingConfigs {
-        release {
-            def props = new Properties()
-            file("../../key.properties").withInputStream { props.load(it) }
-            storeFile file(props.getProperty('storeFile'))
-            storePassword props.getProperty('storePassword')
-            keyPassword props.getProperty('keyPassword')
-            keyAlias props.getProperty('keyAlias')
-        }
-    }
-
-'''
-
-          # Вставляем signingConfigs перед первым level-4 блоком android {}.
-          match = re.search(r'(?m)^(    )defaultConfig \{', text)
-          if not match:
-              print('::error::в build.gradle не найден defaultConfig')
-              raise SystemExit(1)
-
-          indent = match.group(1)
-          block = '\n'.join(indent + line if line else ''
-                            for line in header.split('\n'))
-          text = text[:match.start()] + block + text[match.start():]
-
-          # Подключаем конфиг к release-типу сборки.
-          text = text.replace(
-              'buildTypes {',
-              'buildTypes {\n        release {
-            signingConfig signingConfigs.release
-        }\n',
-              1,
-          )
-
-          open(path, 'w', encoding='utf-8').write(text)
-          print('signing config записан в', path)
-          PY
+          python3 tools/wire-signing.py "$target" android/key.properties
 
       # Maven Central периодически отдаёт 429 Too Many Requests на скачивание
       # Kotlin-артефактов: это транзитный сбой инфраструктуры, а не ошибка
