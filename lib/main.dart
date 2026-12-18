@@ -173,6 +173,7 @@ class _HomePageState extends State<HomePage> {
                                   for (var col = 0; col < Game.size; col++)
                                     Expanded(
                                       child: _CellView(
+                                        key: ValueKey<int>(row * Game.size + col),
                                         value: _game.board[row * Game.size + col],
                                         highlighted:
                                             line?.contains(row * Game.size + col) ?? false,
@@ -223,6 +224,7 @@ class _HomePageState extends State<HomePage> {
 
 class _CellView extends StatelessWidget {
   const _CellView({
+    super.key,
     required this.value,
     required this.highlighted,
     required this.focused,

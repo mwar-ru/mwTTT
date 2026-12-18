@@ -13,9 +13,9 @@ void main() {
 
     expect(find.text('Ход: X'), findsOneWidget);
 
-    // Центральный клик по полю.
-    final cells = tester.widgetList<InkWell>(find.byType(InkWell)).toList();
-    await tester.tap(cells[4]);
+    // Центральный клик по полю. Клетки ищутся по ключу: внутри кнопок
+    // тоже есть InkWell, поэтому по типу они не надёжны.
+    await tester.tap(find.byKey(const ValueKey<int>(4)));
     await tester.pumpAndSettle();
 
     expect(find.text('Ход: O'), findsOneWidget);
@@ -79,16 +79,15 @@ void main() {
     await tester.pumpWidget(app());
 
     // X: 0,1,2 | O: 3,4 — X выигрывает по верхней строке.
-    final cells = tester.widgetList<InkWell>(find.byType(InkWell)).toList();
     for (final index in <int>[0, 3, 1, 4, 2]) {
-      await tester.tap(cells[index]);
+      await tester.tap(find.byKey(ValueKey<int>(index)));
       await tester.pumpAndSettle();
     }
 
     expect(find.text('Победили X'), findsOneWidget);
 
     // Ход после победы запрещён: статус не меняется.
-    await tester.tap(cells[8]);
+    await tester.tap(find.byKey(const ValueKey<int>(8)));
     await tester.pumpAndSettle();
     expect(find.text('Победили X'), findsOneWidget);
   });

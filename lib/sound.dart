@@ -16,7 +16,12 @@ enum SoundEffect { moveX, moveO, win, draw }
 /// Плеер звуков. Интерфейс нужен, чтобы в тестах подставлять заглушку.
 abstract class SoundPlayer {
   /// Звук включён; выключенный плеер ничего не воспроизводит.
-  bool enabled;
+  ///
+  /// Абстрактное поле с инициализацией запрещено, поэтому интерфейс
+  /// объявляет пару геттер/сеттер — реализациях достаточно обычного поля.
+  bool get enabled;
+
+  set enabled(bool value);
 
   Future<void> play(SoundEffect effect);
 
