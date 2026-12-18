@@ -202,6 +202,23 @@ void main() {
     expect(find.text('Геймпад: Xbox 360'), findsOneWidget);
   });
 
+  testWidgets('причина отсутствия геймпада видна в статусе', (tester) async {
+    final gamepad = FakeGamepadSource();
+    await tester.pumpWidget(app(gamepad: gamepad));
+
+    // Пустой list() и сбой плагина раньше выглядели одинаково — теперь
+    // в статусе видна причина, по которой контроллер не найден.
+    gamepad.emitStatus(
+      const GamepadStatus(note: 'list() не нашёл устройств'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Геймпад: list() не нашёл устройств'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('при отсутствии обновлений плашка не показывается', (tester) async {
     await tester.pumpWidget(app());
     await tester.pumpAndSettle();

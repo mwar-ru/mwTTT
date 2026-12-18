@@ -186,6 +186,13 @@ class _HomePageState extends State<HomePage> {
         // Контроллер недоступен на этой платформе — играем без него.
       }
       unawaited(_gamepad.prime());
+      // Windows отдаёт устройства Windows.Gaming.Input только когда окно
+      // в фокусе: перепрашиваем список периодически и при возврате фокуса.
+      if (_gamepad is PluginGamepadSource) {
+        (_gamepad as PluginGamepadSource).startPolling();
+      }
+      _appLifecycle = AppLifecycleListener(onResume: _onAppResumed);
+      WidgetsBinding.instance.addObserver(_appLifecycle!);
       unawaited(_checkForUpdate());
     });
   }
@@ -218,6 +225,16 @@ class _HomePageState extends State<HomePage> {
     });
   }
 
+  /// Наблюдатель за жизненным циклом приложения (возврат в фокус).
+  AppLifecycleListener? _appLifecycle;
+
+  /// Окно получило фокус: перепрашиваем список контроллеров.
+  void _onAppResumed() {
+    if (_gamepad is PluginGamepadSource) {
+      unawaited((_gamepad as PluginGamepadSource).prime());
+    }
+  }
+
   @override
   void dispose() {
     _stickInitialTimer?.cancel();
@@ -226,6 +243,9 @@ class _HomePageState extends State<HomePage> {
     _gamepadStatusSub?.cancel();
     _sound.dispose();
     _focusNode.dispose();
+    if (_appLifecycle != null) {
+      WidgetsBinding.instance.removeObserver(_appLifecycle!);
+    }
     super.dispose();
   }
 

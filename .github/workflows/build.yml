@@ -303,7 +303,9 @@ jobs:
           Add-Type -AssemblyName System.Drawing
           
           $src = [System.Drawing.Image]::FromFile("$PWD\assets\icon\app_icon.png")
-          $sizes = @(16, 32, 48, 256)
+          # Полный набор размеров: Explorer под 100/125/150/200% DPI берёт
+          # ближайший размер, и без 20/24/40/64/128 иконка выглядит «не той».
+          $sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
           $pngData = @()
           
           foreach ($sz in $sizes) {
@@ -414,6 +416,22 @@ jobs:
           if ($reserved -ne 0 -or $type -ne 1 -or $count -lt 1) {
             throw "Malformed ICO header: reserved=$reserved type=$type count=$count"
           }
+
+          # Полный набор размеров обязателен: без 20/24/40/64/128 Explorer под
+          # 125/150/200% DPI берёт ближайший доступный и масштабирует его —
+          # иконка выглядит «не той», хотя ресурс в EXE лежит правильно.
+          $required = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
+          $found = @()
+          for ($i = 0; $i -lt $count; $i++) {
+            $o = 6 + $i * 16
+            $w = $b[$o]; if ($w -eq 0) { $w = 256 }
+            $found += $w
+          }
+          $missing = $required | Where-Object { $found -notcontains $_ }
+          if ($missing) {
+            throw "ICO missing sizes: $($missing -join ', ') (found: $($found -join ', '))"
+          }
+          Write-Host "ICO size set OK: $($found -join ', ')"
           for ($i = 0; $i -lt $count; $i++) {
             $o = 6 + $i * 16
             $w = $b[$o]; if ($w -eq 0) { $w = 256 }

@@ -22,10 +22,8 @@ abstract class GamepadSource {
 
   /// Запросить уже подключённые контроллеры.
   ///
-  /// Плагин по своей документации сообщает об устройствах, подключённых
-  /// ПОСЛЕ старта приложения; те, что были включены раньше, нужно получить
-  /// методом list. Без вызова этого метода геймпад на Windows/Android
-  /// может не появиться до первого переподключения.
+  /// Плагин сообщает об устройствах, подключённых ПОСЛЕ старта приложения;
+  /// те, что были включены раньше, нужно получить методом list.
   Future<void> prime();
 
   void dispose();
@@ -33,55 +31,78 @@ abstract class GamepadSource {
 
 /// [GamepadSource] поверх пакета gamepads (Windows/Linux/Android и др.).
 ///
-/// Плагин не инициализируется, пока никто не подписан на [inputs]:
-/// в тестах и на платформах без контроллера это безопасно.
+/// Почему нужен опрос, а не только однократный prime():
+///
+/// 1. Плагин сообщает об устройствах, подключённых после старта,
+///    а те, что были включены раньше, видны только через list().
+/// 2. На Windows источник — Windows.Gaming.Input, который отдаёт
+///    устройства лишь когда окно приложения в фокусе. Одного prime()
+///    при старте не хватает: если стартовать с неактивным окном, список
+///    приходит пустым и контроллер «не подхватывается» до перезапуска.
+///
+/// Поэтому контроллеры перепрашиваются периодически ([startPolling]) и
+/// при возврате окна в фокус (вызывается из UI).
 class PluginGamepadSource implements GamepadSource {
+  PluginGamepadSource({this.pollInterval = const Duration(seconds: 2)});
+
+  /// Интервал перепрашивания списка контроллеров.
+  final Duration pollInterval;
+
   Stream<GamepadInputKind>? _inputs;
-  Stream<GamepadStatus>? _status;
+  StreamController<GamepadStatus>? _statusController;
+  Timer? _pollTimer;
+  bool _bound = false;
+
+  /// Последнее опубликованное состояние: не спамим UI одинаковыми значениями.
+  GamepadStatus _last = const GamepadStatus();
+
+  StreamController<GamepadStatus> get _status =>
+      _statusController ??= StreamController<GamepadStatus>.broadcast();
 
   @override
-  Stream<GamepadInputKind> get inputs {
-    return _inputs ??= gp.Gamepads.normalizedEvents.map(_normalize);
-  }
+  Stream<GamepadInputKind> get inputs =>
+      _inputs ??= gp.Gamepads.normalizedEvents.map(_normalize);
 
-  /// Единый поток статуса: сюда идут и события подключения, и результат
-  /// [prime]. Раньше status отдавал поток плагина, а prime писал в
-  /// собственный контроллер — контроллер, включённый до запуска приложения,
-  /// в UI не появлялся.
   @override
   Stream<GamepadStatus> get status {
-    if (_status == null) {
-      // События подключения привязываются при первом чтении потока.
-      _bindConnectionEvents();
-      _status = _statusController.stream;
-    }
-    return _status!;
+    _bindConnectionEvents();
+    return _status.stream;
   }
-
-  final StreamController<GamepadStatus> _statusController =
-      StreamController<GamepadStatus>.broadcast();
 
   @override
   Future<void> prime() async {
     try {
-      // Устройства, подключённые до запуска приложения: плагин сообщает о
-      // них только через connectionEvents, поэтому запрашиваем list().
       final pads = await gp.Gamepads.list();
-      if (pads.isEmpty) return;
-      final first = pads.first;
-      _statusController.add(
-        GamepadStatus(connected: true, name: first.name),
-      );
-    } catch (_) {
-      // Платформы без реализации или отсутствие контроллера — не фатально.
+      if (pads.isEmpty) {
+        // Пустой список — не ошибка, но в UI полезно видеть, что запрос
+        // ушёл и устройств не нашли (а не что подписка вообще не работает).
+        _publish(const GamepadStatus(note: 'list() не нашёл устройств'));
+        return;
+      }
+      _publish(GamepadStatus(connected: true, name: pads.first.name));
+    } catch (error) {
+      // Платформы без реализации или сбой плагина — не фатально,
+      // но причину показываем, иначе «геймпад не работает» остаётся
+      // необъяснимым.
+      _publish(GamepadStatus(note: 'плагин недоступен: $error'));
     }
   }
 
-  /// События подключения плагина -> [_statusController].
+  /// Периодически перепрашивать список контроллеров.
+  ///
+  /// Решает случай «окно было не в фокусе на старте» (Windows):
+  /// после активации окна следующий опрос подхватывает контроллер.
+  void startPolling() {
+    _pollTimer ??= Timer.periodic(pollInterval, (_) => prime());
+  }
+
+  /// События подключения плагина -> единый поток статуса.
   void _bindConnectionEvents() {
+    if (_bound) return;
+    _bound = true;
     try {
       gp.Gamepads.connectionEvents.listen(
-        (event) => _statusController.add(
+        (event) => _publish(
           GamepadStatus(
             connected:
                 event.type == gp.GamepadConnectionEventType.connected,
@@ -91,15 +112,21 @@ class PluginGamepadSource implements GamepadSource {
         onError: (_) {},
       );
     } catch (_) {
-      // На платформах без реализации плагина событий подключения нет.
+      // На платформах без реализации событий подключения нет.
     }
   }
 
+  void _publish(GamepadStatus status) {
+    if (status.connected == _last.connected &&
+        status.name == _last.name &&
+        status.note == _last.note) {
+      return;
+    }
+    _last = status;
+    _status.add(status);
+  }
+
   /// Нормализованное событие плагина -> нейтральный [GamepadInputKind].
-  ///
-  /// Имена кнопок и осей у плагина совпадают со стандартной раскладкой
-  /// Xbox (GamepadButton.x, GamepadAxis.leftStickX ...), поэтому разбор
-  /// делегируется чистому [parseGamepadInput].
   static GamepadInputKind _normalize(gp.NormalizedGamepadEvent event) {
     return parseGamepadInput(
       button: event.button?.name,
@@ -111,11 +138,12 @@ class PluginGamepadSource implements GamepadSource {
 
   @override
   void dispose() {
-    // Подписка на normalizedEvents отписывается самим потоком плагина;
-    // здесь закрывается только собственный контроллер статуса.
+    _pollTimer?.cancel();
+    _pollTimer = null;
     _inputs = null;
-    _status = null;
-    _statusController.close();
+    _bound = false;
+    _statusController?.close();
+    _statusController = null;
   }
 }
 

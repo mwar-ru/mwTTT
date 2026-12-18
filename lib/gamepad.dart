@@ -122,7 +122,7 @@ const double kGamepadDeadZone = 0.6;
 /// запросить методом list. Без этого на Windows геймпад, включённый раньше
 /// окна, выглядит «не работающим», хотя события потом приходят.
 class GamepadStatus {
-  const GamepadStatus({this.connected = false, this.name});
+  const GamepadStatus({this.connected = false, this.name, this.note});
 
   /// Хотя бы один контроллер виден приложению.
   final bool connected;
@@ -130,10 +130,21 @@ class GamepadStatus {
   /// Имя контроллера так, как его называет ОС (может быть null).
   final String? name;
 
+  /// Причина, по которой контроллер не найден (пустой list(), сбой плагина).
+  ///
+  /// Нужна для диагностики: без неё «геймпад не работает» неотличим от
+  /// «подписка вообще не завелась», и починить такое по описанию нельзя.
+  final String? note;
+
   /// Короткая строка для интерфейса: по ней видно, дошёл ли контроллер
   /// до приложения вообще.
   String describe() {
-    if (!connected) return 'Геймпад: не найден';
+    if (!connected) {
+      final note = this.note;
+      return note == null || note.isEmpty
+          ? 'Геймпад: не найден'
+          : 'Геймпад: $note';
+    }
     final name = this.name;
     return name == null || name.isEmpty ? 'Геймпад: подключён' : 'Геймпад: $name';
   }
