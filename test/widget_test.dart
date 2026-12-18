@@ -31,7 +31,10 @@ class _NoUpdateChecker implements UpdateChecker {
 ///
 /// Ключ [debugDefaultTargetPlatformOverride] подменяет платформу, поэтому
 /// плашку можно проверить на любой ОС.
-Widget appWithUpdate({required ReleaseInfo release}) => TicTacToeApp(
+///
+/// [release] не обязателен: null моделирует недоступный GitHub (ошибка
+/// сети, лимит API) — по этому случаю отдельно проверяется статус.
+Widget appWithUpdate({ReleaseInfo? release}) => TicTacToeApp(
       soundPlayer: SilentSoundPlayer(),
       gamepadSource: FakeGamepadSource(),
       updateChecker: FakeUpdateChecker(release),
@@ -224,6 +227,32 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('update-banner')), findsNothing);
+  });
+
+  testWidgets('GitHub недоступен — статус сообщает о причине', (tester) async {
+    // Без этой строки «плашки нет» неотличимо от «проверка не работала».
+    await tester.pumpWidget(appWithUpdate());
+    await tester.pumpAndSettle();
+
+    expect(find.text('Обновления: GitHub недоступен'), findsOneWidget);
+  });
+
+  testWidgets('актуальная версия — статус сообщает об этом', (tester) async {
+    await tester.pumpWidget(
+      appWithUpdate(
+        release: const ReleaseInfo(
+          tagName: 'v0.0.1',
+          url: 'https://github.com/mwar-ru/mwTTT/releases/tag/v0.0.1',
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('update-banner')), findsNothing);
+    expect(
+      find.textContaining('актуальна'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('релиз новее текущей версии показывает плашку обновления', (tester) async {

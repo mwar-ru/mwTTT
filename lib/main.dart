@@ -161,6 +161,10 @@ class _HomePageState extends State<HomePage> {
   /// Проверка закрыта пользователем — больше не предлагаем.
   bool _updateDismissed = false;
 
+  /// Почему обновления не предлагаются: нет сети, лимит API, версия
+  /// актуальна. Нужен, чтобы «плашки нет» не выглядело поломкой.
+  String? _updateNote;
+
   /// Источник проверок: внедрённый (тесты) или GitHub по умолчанию.
   UpdateChecker get _checker => widget.updateChecker ?? GithubUpdateChecker();
 
@@ -225,8 +229,19 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _checkingUpdate = false;
       _update = available ? release : null;
+      _updateNote = switch ((release, available)) {
+        // Запрос не удался: сети нет, 403/лимит API или ответ не разобран.
+        (null, _) => 'Обновления: GitHub недоступен',
+        // Релиз есть, но он не новее нашей версии — обновляться нечего.
+        (_, false) => 'Обновления: версия $kAppVersion актуальна',
+        (_, true) => null,
+      };
     });
   }
+
+  /// Строка статуса проверки обновлений для интерфейса.
+  String get _updateStatusText =>
+      _checkingUpdate ? 'Обновления: проверяем…' : (_updateNote ?? '');
 
   /// Наблюдатель за жизненным циклом приложения (возврат в фокус).
   AppLifecycleListener? _appLifecycle;
@@ -508,6 +523,16 @@ class _HomePageState extends State<HomePage> {
                         color: _gamepadStatus.connected
                             ? kUpdateAccent
                             : Colors.white30,
+                      ),
+                    ),
+                    // Статус проверки обновлений: без него «плашки нет»
+                    // неотличимо от «проверка вообще не работала» — а это
+                    // разные случаи (нет сети, лимит API, версия актуальна).
+                    Text(
+                      _updateStatusText,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.white30,
                       ),
                     ),
                     const SizedBox(height: 10),
