@@ -73,6 +73,56 @@ jobs:
               android/app/src/main/res/mipmap-$density/ic_launcher.png
           done
 
+      # Плагину gamepads нужно, чтобы Activity пробрасывала события устройств
+      # и клавиши/мотив-события в плагин (см. Android Integration в README
+      # пакета). Без этого геймпад на Android не даёт событий.
+      - name: Wire gamepad input to FlutterActivity
+        run: |
+          main=android/app/src/main/kotlin/com/example/mwttt/MainActivity.kt
+          mkdir -p "$(dirname "$main")"
+          cat > "$main" <<'KOTLIN'
+          package com.example.mwttt
+
+          import android.hardware.input.InputManager
+          import android.os.Handler
+          import android.view.KeyEvent
+          import android.view.MotionEvent
+          import io.flutter.embedding.android.FlutterActivity
+          import org.flame_engine.gamepads_android.GamepadsCompatibleActivity
+
+          class MainActivity : FlutterActivity(), GamepadsCompatibleActivity {
+            private var keyListener: ((KeyEvent) -> Boolean)? = null
+            private var motionListener: ((MotionEvent) -> Boolean)? = null
+
+            override fun dispatchGenericMotionEvent(motionEvent: MotionEvent): Boolean {
+              if (motionListener?.invoke(motionEvent) == true) return true
+              return super.dispatchGenericMotionEvent(motionEvent)
+            }
+
+            override fun dispatchKeyEvent(keyEvent: KeyEvent): Boolean {
+              if (keyListener?.invoke(keyEvent) == true) return true
+              return super.dispatchKeyEvent(keyEvent)
+            }
+
+            override fun registerInputDeviceListener(
+              listener: InputManager.InputDeviceListener,
+              handler: Handler?,
+            ) {
+              val inputManager = getSystemService(INPUT_SERVICE) as InputManager
+              inputManager.registerInputDeviceListener(listener, null)
+            }
+
+            override fun registerKeyEventHandler(handler: (KeyEvent) -> Boolean) {
+              keyListener = handler
+            }
+
+            override fun registerMotionEventHandler(handler: (MotionEvent) -> Boolean) {
+              motionListener = handler
+            }
+          }
+          KOTLIN
+          echo "MainActivity.kt written: $(wc -l < "$main") lines"
+
       - name: Install dependencies
         run: flutter pub get
 
@@ -169,12 +219,35 @@ jobs:
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
 
-      # Дефолтный Runner.ico заменяется нашим; Runner.rc уже ссылается на resources\Runner.ico.
+      # Иконка ставится ПОСЛЕ генерации каркаса: Runner.rc из шаблона
+      # ссылается на resources\Runner.ico, а сам .ico подменяется нашим.
+      # Проверяем, что ссылка действительно есть — иначе EXE соберётся
+      # с дефолтной иконкой Flutter молча.
       - name: Apply app icon
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path windows\runner\resources | Out-Null
           Copy-Item -Force assets\icon\app_icon.ico windows\runner\resources\Runner.ico
+          if (-not (Test-Path windows\runner\resources\Runner.ico)) {
+            throw 'Runner.ico not found after copy'
+          }
+          $rc = Get-Content windows\runner\Runner.rc -Raw
+          Write-Host "Runner.ico size: $((Get-Item windows\runner\resources\Runner.ico).Length) bytes"
+          if ($rc -notmatch 'Runner\.ico') {
+            throw 'Runner.rc does not reference resources\Runner.ico'
+          }
+          # Иконка в таскбаре/окне задаётся не только в .rc, но и вызовом
+          # SetIcon в main.cpp — без него окно показывается с дефолтной.
+          $cpp = 'windows\runner\runner.cpp'
+          $src = Get-Content $cpp -Raw
+          if ($src -notmatch 'IDI_APP_ICON') {
+            $src = $src -replace '(WinMain\(HINSTANCE instance, HINSTANCE previous_instance, LPWSTR command_line, int show_command\) \{)',
+              "$1\r\n  // Иконка окна: берётся из ресурса, собранного из resources\\Runner.ico.\r\n  SetIcon(LoadIcon(instance, MAKEINTRESOURCE(IDI_APP_ICON)), TRUE);\r\n  SetIcon(LoadIcon(instance, MAKEINTRESOURCE(IDI_SMALL)), FALSE);"
+            Set-Content -Path $cpp -Value $src -NoNewline
+          }
+          if ((Get-Content $cpp -Raw) -notmatch 'IDI_APP_ICON') {
+            throw 'Failed to inject SetIcon into runner.cpp'
+          }
 
       - name: Install dependencies
         run: flutter pub get

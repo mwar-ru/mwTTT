@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mwttt/gamepad.dart';
+import 'package:mwttt/gamepad_source.dart';
 import 'package:mwttt/main.dart';
 import 'package:mwttt/sound.dart';
 
 /// Звук в тестах не нужен: плеер без аудиоустройства только мешает.
-Widget app() => TicTacToeApp(soundPlayer: SilentSoundPlayer());
+/// Геймпад тоже подставляется — реальный плагин в тестах не работает.
+Widget app({FakeGamepadSource? gamepad}) => TicTacToeApp(
+      soundPlayer: SilentSoundPlayer(),
+      gamepadSource: gamepad ?? FakeGamepadSource(),
+    );
 
 void main() {
   testWidgets('клик мышью ставит символ текущего игрока', (tester) async {
@@ -73,6 +79,88 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byIcon(Icons.volume_off), findsOneWidget);
+  });
+
+  testWidgets('крестовина геймпада двигает курсор, кнопка делает ход',
+      (tester) async {
+    final gamepad = FakeGamepadSource();
+    await tester.pumpWidget(app(gamepad: gamepad));
+
+    // Курсор в центре (4); dpadLeft -> клетка 3, ход ставится туда.
+    gamepad.emit(GamepadInputKind.dpadLeft);
+    await tester.pump();
+
+    gamepad.emit(GamepadInputKind.confirm);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ход: O'), findsOneWidget);
+    expect(find.text('X'), findsOneWidget);
+  });
+
+  testWidgets('стик геймпада двигает курсор', (tester) async {
+    final gamepad = FakeGamepadSource();
+    await tester.pumpWidget(app(gamepad: gamepad));
+
+    // Из центра (4) вверх -> клетка 1.
+    gamepad.emit(GamepadInputKind.stickUp);
+    await tester.pump();
+
+    gamepad.emit(GamepadInputKind.confirm);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ход: O'), findsOneWidget);
+    expect(find.text('X'), findsOneWidget);
+  });
+
+  testWidgets('Options на геймпаде начинает новую партию', (tester) async {
+    final gamepad = FakeGamepadSource();
+    await tester.pumpWidget(app(gamepad: gamepad));
+
+    gamepad.emit(GamepadInputKind.confirm);
+    await tester.pumpAndSettle();
+    expect(find.text('Ход: O'), findsOneWidget);
+
+    gamepad.emit(GamepadInputKind.options);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ход: X'), findsOneWidget);
+  });
+
+  testWidgets('кнопка звука на геймпаде переключается', (tester) async {
+    final gamepad = FakeGamepadSource();
+    await tester.pumpWidget(app(gamepad: gamepad));
+
+    expect(find.byIcon(Icons.volume_up), findsOneWidget);
+
+    gamepad.emit(GamepadInputKind.select);
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.volume_off), findsOneWidget);
+  });
+
+  testWidgets('нолик отличается по цвету от крестика', (tester) async {
+    await tester.pumpWidget(app());
+
+    // X: 0 | O: 3 — на поле одновременно есть оба символа.
+    await tester.tap(find.byKey(const ValueKey<int>(0)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey<int>(3)));
+    await tester.pumpAndSettle();
+
+    Color colorOf(String text) => tester
+        .widget<Text>(find.text(text))
+        .style!
+        .color!
+        .computeLuminance();
+
+    final x = colorOf('X');
+    final o = colorOf('O');
+
+    expect(x, isNot(o), reason: 'X и O должны различаться по яркости');
+    // Оба символа читаемы на тёмной клетке (#2A2A33, относительная
+    // яркость ~0.026): контраст не должен быть близок к нулю.
+    expect(x, greaterThan(0.5));
+    expect(o, greaterThan(0.5));
   });
 
   testWidgets('победа по строке отображается и блокирует ходы', (tester) async {

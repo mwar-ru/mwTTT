@@ -1,0 +1,116 @@
+/// Чистая логика разбора геймпада — без зависимостей от Flutter и плагинов.
+///
+/// События приходят из пакета gamepads (кроссплатформенный плагин), но здесь
+/// они описываются своим нейтральным [GamepadInputKind], поэтому разбор
+/// покрыт юнит-тестами и не требует реального контроллера.
+library;
+
+/// Нейтральное описание ввода геймпада.
+enum GamepadInputKind {
+  /// Крестовина: вверх, вниз, влево, вправо.
+  dpadUp,
+  dpadDown,
+  dpadLeft,
+  dpadRight,
+
+  /// Левый стик пересёк мёртвую зону.
+  stickLeft,
+  stickRight,
+  stickUp,
+  stickDown,
+
+  /// Левый стик вернулся в мёртвую зону (отпущен) — сигнал гасить автоповтор.
+  stickNeutral,
+
+  /// Кнопка подтверждения (Xbox X / DualSense квадрат).
+  confirm,
+
+  /// Кнопка отмены (Xbox B / DualSense круг).
+  cancel,
+
+  /// Options / Start.
+  options,
+
+  /// Звук вкл/выкл.
+  select,
+
+  /// Событие не распознано.
+  unknown,
+}
+
+/// Разбор события геймпада в нейтральный [GamepadInputKind].
+///
+/// [button] — нормализованное имя кнопки (gamepads: 'a', 'b', 'x', 'y',
+/// 'dpadUp', 'start', 'select', 'leftStick' ...); [axis] — нормализованное имя
+/// оси ('leftStickX', 'leftStickY'); [value] — значение (кнопки 0.0/1.0,
+/// оси -1.0..1.0). Оба имени могут быть null, если источник дал только одно из.
+///
+/// Возвращает [GamepadInputKind.unknown], если событие не является значимым:
+/// нулевые значения кнопок, ось внутри мёртвой зоны или неизвестное имя.
+GamepadInputKind parseGamepadInput({
+  String? button,
+  String? axis,
+  double value = 0.0,
+  double deadZone = 0.6,
+}) {
+  // Кнопка: значение 0.0 — это отпускание, игнорируем.
+  if (button != null && value > 0.0) {
+    switch (button) {
+      case 'dpadUp':
+        return GamepadInputKind.dpadUp;
+      case 'dpadDown':
+        return GamepadInputKind.dpadDown;
+      case 'dpadLeft':
+        return GamepadInputKind.dpadLeft;
+      case 'dpadRight':
+        return GamepadInputKind.dpadRight;
+      case 'x': // Xbox X / DualSense квадрат
+      case 'a': // Xbox A / DualSense крест (продублировано для удобства)
+        return GamepadInputKind.confirm;
+      case 'b':
+        return GamepadInputKind.cancel;
+      case 'start':
+        return GamepadInputKind.options;
+      case 'select':
+      case 'back':
+        return GamepadInputKind.select;
+      default:
+        return GamepadInputKind.unknown;
+    }
+  }
+
+  // Ось: значимо только отклонение за мёртвой зоной; возврат внутрь неё
+  // отдаётся как [GamepadInputKind.stickNeutral], чтобы UI мог погасить
+  // автоповтор при отпускании стика.
+  if (axis != null) {
+    final isStickAxis = axis == 'leftStickX' || axis == 'leftStickY';
+    if (isStickAxis && value.abs() <= deadZone) {
+      return GamepadInputKind.stickNeutral;
+    }
+    if (value.abs() > deadZone) {
+      switch (axis) {
+        case 'leftStickX':
+          return value > 0
+              ? GamepadInputKind.stickRight
+              : GamepadInputKind.stickLeft;
+        case 'leftStickY':
+          // Конвенция gamepads: Down = -1, Up = +1.
+          return value > 0
+              ? GamepadInputKind.stickUp
+              : GamepadInputKind.stickDown;
+        default:
+          return GamepadInputKind.unknown;
+      }
+    }
+  }
+
+  return GamepadInputKind.unknown;
+}
+
+/// Повторение при удержании стика: задержка первого срабатывания и интервал
+/// далее. Подобрано по ощущению навигации по сетке 3x3.
+const int kStickRepeatInitialDelayMs = 320;
+const int kStickRepeatIntervalMs = 160;
+
+/// Порог мёртвой зоны по умолчанию (типичный для джойстиков).
+const double kGamepadDeadZone = 0.6;

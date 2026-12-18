@@ -1,19 +1,33 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'game.dart';
+import 'gamepad.dart';
+import 'gamepad_source.dart';
 import 'sound.dart';
+
+/// Цвета символов на клетке.
+///
+/// Под подобраны по контрасту к тёмным клеткам (#2A2A33) и к подсветке
+/// выигрышной линии: O раньше рисовался primaryContainer и сливался с фоном.
+const Color kMarkXColor = Color(0xFFFFFFFF);
+const Color kMarkOColor = Color(0xFFFFB300);
 
 void main() => runApp(const TicTacToeApp());
 
 class TicTacToeApp extends StatelessWidget {
-  const TicTacToeApp({super.key, this.soundPlayer});
+  const TicTacToeApp({super.key, this.soundPlayer, this.gamepadSource});
 
   /// Плеер звуков; по умолчанию — audioplayers.
   /// В тестах подставляется SilentSoundPlayer.
   final SoundPlayer? soundPlayer;
+
+  /// Источник событий геймпада; по умолчанию — плагин gamepads.
+  /// В тестах подставляется FakeGamepadSource.
+  final GamepadSource? gamepadSource;
 
   @override
   Widget build(BuildContext context) {
@@ -28,7 +42,7 @@ class TicTacToeApp extends StatelessWidget {
         ),
         useMaterial3: true,
       ),
-      home: HomePage(soundPlayer: soundPlayer),
+      home: HomePage(soundPlayer: soundPlayer, gamepadSource: gamepadSource),
     );
   }
 }
@@ -38,10 +52,13 @@ class TicTacToeApp extends StatelessWidget {
 /// Управление мышью/тапом и клавиатурой равноправны: стрелки двигают
 /// курсор, Enter или Space ставят текущий символ.
 class HomePage extends StatefulWidget {
-  const HomePage({super.key, this.soundPlayer});
+  const HomePage({super.key, this.soundPlayer, this.gamepadSource});
 
   /// Внешний плеер звуков (для тестов); null — создать AudioplayersSoundPlayer.
   final SoundPlayer? soundPlayer;
+
+  /// Внешний источник геймпада (для тестов); null — PluginGamepadSource.
+  final GamepadSource? gamepadSource;
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -61,11 +78,111 @@ class _HomePageState extends State<HomePage> {
   late final SoundPlayer _sound =
       widget.soundPlayer ?? AudioplayersSoundPlayer();
 
+  late final GamepadSource _gamepad =
+      widget.gamepadSource ?? PluginGamepadSource();
+
+  StreamSubscription<GamepadInputKind>? _gamepadSub;
+
+  /// Автоповтор при удержании стика: таймер первого срабатывания и таймер
+  /// интервала. Сбрасываются, когда стик вернулся в мёртвую зону.
+  Timer? _stickInitialTimer;
+  Timer? _stickRepeatTimer;
+
+  /// Последняя команда стика — её же таймеры повторяют.
+  GamepadInputKind? _heldStick;
+
+  @override
+  void initState() {
+    super.initState();
+    _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);
+  }
+
   @override
   void dispose() {
+    _stickInitialTimer?.cancel();
+    _stickRepeatTimer?.cancel();
+    _gamepadSub?.cancel();
     _sound.dispose();
     _focusNode.dispose();
     super.dispose();
+  }
+
+  /// Обработка события геймпада.
+  ///
+  /// Крестовина и кнопки срабатывают по нажатию; стик — однократно, а затем
+  /// повторяется через [kStickRepeatIntervalMs] после [kStickRepeatInitialDelayMs]
+  /// удержания (иначе сетку 3x3 приходилось бы «тыкать» джойстиком).
+  void _onGamepadInput(GamepadInputKind kind) {
+    if (!mounted) return;
+
+    switch (kind) {
+      case GamepadInputKind.dpadUp:
+        setState(() => _cursor = Game.moveCursor(_cursor, -1, 0));
+      case GamepadInputKind.dpadDown:
+        setState(() => _cursor = Game.moveCursor(_cursor, 1, 0));
+      case GamepadInputKind.dpadLeft:
+        setState(() => _cursor = Game.moveCursor(_cursor, 0, -1));
+      case GamepadInputKind.dpadRight:
+        setState(() => _cursor = Game.moveCursor(_cursor, 0, 1));
+      case GamepadInputKind.confirm:
+        _tap(_cursor);
+      case GamepadInputKind.options:
+        _reset();
+      case GamepadInputKind.select:
+        _toggleSound();
+      case GamepadInputKind.cancel:
+        break;
+      case GamepadInputKind.stickLeft:
+      case GamepadInputKind.stickRight:
+      case GamepadInputKind.stickUp:
+      case GamepadInputKind.stickDown:
+      case GamepadInputKind.stickNeutral:
+        _onStick(kind);
+      case GamepadInputKind.unknown:
+        break;
+    }
+  }
+
+  /// Сдвиг курсора стиком с автоповтором при удержании.
+  void _onStick(GamepadInputKind kind) {
+    // Стиг вернулся в мёртвую зону — гасим автоповтор.
+    if (kind == GamepadInputKind.stickNeutral) {
+      _stickInitialTimer?.cancel();
+      _stickRepeatTimer?.cancel();
+      _heldStick = null;
+      return;
+    }
+
+    _moveCursorByStick(kind);
+
+    _heldStick = kind;
+    _stickInitialTimer?.cancel();
+    _stickRepeatTimer?.cancel();
+    _stickInitialTimer = Timer(
+      const Duration(milliseconds: kStickRepeatInitialDelayMs),
+      () => _stickRepeatTimer = Timer.periodic(
+        const Duration(milliseconds: kStickRepeatIntervalMs),
+        (_) => _moveCursorByStick(_heldStick!),
+      ),
+    );
+  }
+
+  void _moveCursorByStick(GamepadInputKind kind) {
+    final delta = switch (kind) {
+      GamepadInputKind.stickUp => (-1, 0),
+      GamepadInputKind.stickDown => (1, 0),
+      GamepadInputKind.stickLeft => (0, -1),
+      GamepadInputKind.stickRight => (0, 1),
+      _ => (0, 0),
+    };
+    setState(() => _cursor = Game.moveCursor(_cursor, delta.$1, delta.$2));
+  }
+
+  void _toggleSound() {
+    setState(() {
+      _soundOn = !_soundOn;
+      _sound.enabled = _soundOn;
+    });
   }
 
   /// Сыграть ход и проиграть звук результата.
@@ -214,10 +331,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                         const SizedBox(width: 12),
                         IconButton.outlined(
-                          onPressed: () => setState(() {
-                            _soundOn = !_soundOn;
-                            _sound.enabled = _soundOn;
-                          }),
+                          onPressed: _toggleSound,
                           icon: Icon(_soundOn ? Icons.volume_up : Icons.volume_off),
                           tooltip: _soundOn ? 'Выключить звук (M)' : 'Включить звук (M)',
                         ),
@@ -225,7 +339,8 @@ class _HomePageState extends State<HomePage> {
                     ),
                     const SizedBox(height: 10),
                     const Text(
-                      'Стрелки — выбор клетки, Enter или Space — ход, R — заново, M — звук',
+                      'Клавиатура: стрелки — выбор клетки, Enter/Space — ход, R — заново, M — звук.\n'
+                      'Геймпад: крестовина или стик — выбор, X/квадрат — ход, Options — заново.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 12, color: Colors.white38),
                     ),
@@ -287,8 +402,8 @@ class _CellView extends StatelessWidget {
                 value,
                 style: TextStyle(
                   fontSize: 40,
-                  fontWeight: FontWeight.w600,
-                  color: value == 'X' ? Colors.white : scheme.primaryContainer,
+                  fontWeight: FontWeight.w700,
+                  color: value == 'X' ? kMarkXColor : kMarkOColor,
                 ),
               ),
             ),
