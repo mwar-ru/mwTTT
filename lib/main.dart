@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -162,29 +164,44 @@ class _HomePageState extends State<HomePage> {
                       style: const TextStyle(fontSize: 18, color: Colors.white70),
                     ),
                     const SizedBox(height: 18),
-                    AspectRatio(
-                      aspectRatio: 1,
-                      child: Column(
-                        children: <Widget>[
-                          for (var row = 0; row < Game.size; row++)
-                            Expanded(
-                              child: Row(
+                    // Поле занимает оставшееся место и вписывается в квадрат:
+                    // на низких окнах оно сжимается вместо переполнения Column.
+                    Flexible(
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final side = constraints.hasBoundedHeight
+                              ? math.min(constraints.maxWidth, constraints.maxHeight)
+                              : constraints.maxWidth;
+                          return Center(
+                            child: SizedBox(
+                              width: side,
+                              height: side,
+                              child: Column(
                                 children: <Widget>[
-                                  for (var col = 0; col < Game.size; col++)
+                                  for (var row = 0; row < Game.size; row++)
                                     Expanded(
-                                      child: _CellView(
-                                        key: ValueKey<int>(row * Game.size + col),
-                                        value: _game.board[row * Game.size + col],
-                                        highlighted:
-                                            line?.contains(row * Game.size + col) ?? false,
-                                        focused: _cursor == row * Game.size + col,
-                                        onTap: () => _tap(row * Game.size + col),
+                                      child: Row(
+                                        children: <Widget>[
+                                          for (var col = 0; col < Game.size; col++)
+                                            Expanded(
+                                              child: _CellView(
+                                                key: ValueKey<int>(row * Game.size + col),
+                                                value: _game.board[row * Game.size + col],
+                                                highlighted:
+                                                    line?.contains(row * Game.size + col) ??
+                                                        false,
+                                                focused: _cursor == row * Game.size + col,
+                                                onTap: () => _tap(row * Game.size + col),
+                                              ),
+                                            ),
+                                        ],
                                       ),
                                     ),
                                 ],
                               ),
                             ),
-                        ],
+                          );
+                        },
                       ),
                     ),
                     const SizedBox(height: 18),

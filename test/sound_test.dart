@@ -66,12 +66,13 @@ void main() {
   });
 
   group('WavSynth.samplesFor', () {
-    test('длительность соответствует sampleRate', () {
+    test('каждый эффект короче секунды, но слышим', () {
       for (final effect in SoundEffect.values) {
         final samples = synth.samplesFor(effect);
+        final seconds = samples.length / synth.sampleRate;
         expect(samples, isNotEmpty, reason: '$effect должен звучать');
-        expect(samples.length % synth.sampleRate, 0,
-            reason: '$effect: целое число сэмплов в секунду');
+        expect(seconds, greaterThan(0.05), reason: '$effect слишком короткий');
+        expect(seconds, lessThan(1.0), reason: '$effect слишком длинный');
       }
     });
 
