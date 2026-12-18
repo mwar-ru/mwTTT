@@ -408,7 +408,6 @@ class _HomePageState extends State<HomePage> {
                       ),
                       const SizedBox(height: 6),
                     ],
-                    const SizedBox(height: 6),
                     Row(
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
