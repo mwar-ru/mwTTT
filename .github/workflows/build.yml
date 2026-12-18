@@ -219,65 +219,43 @@ jobs:
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
 
-      # Иконка ставится ПОСЛЕ генерации каркаса. Шаблон Flutter 3.50 может
-      # отличаться от версии к версии (имена файлов, наличие ICO-строки),
-      # поэтому шаг сам находит файлы и не роняет сборку: иконка — косметика,
-      # потерянный EXE хуже.
+      # Иконка ставится ПОСЛЕ генерации каркаса.
+      #
+      # Шаблон Flutter 3.50 (windows/runner) сам провязывает иконку:
+      #   resources\app_icon.ico  — сам файл,
+      #   resource.h              — IDI_APP_ICON,
+      #   Runner.rc               — строка 'IDI_APP_ICON ICON "resources\\app_icon.ico"'.
+      # Поэтому достаточно подменить resources\app_icon.ico своим .ico:
+      # правки .rc/.cpp не нужны. (В Win32 нет глобальной функции SetIcon —
+      # попытка её внедрить ломает компиляцию runner'а.)
       - name: Apply app icon
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
 
-          New-Item -ItemType Directory -Force -Path windows\runner\resources | Out-Null
-          Copy-Item -Force assets\icon\app_icon.ico windows\runner\resources\Runner.ico
-          Write-Host "Runner.ico: $((Get-Item windows\runner\resources\Runner.ico).Length) bytes"
+          $res = 'windows\runner\resources'
+          if (-not (Test-Path $res)) { New-Item -ItemType Directory -Force -Path $res | Out-Null }
 
-          # 1) Ресурс иконки в Runner.rc.
-          $rc = Get-ChildItem -Recurse -Path windows -Filter 'Runner.rc' | Select-Object -First 1
-          if (-not $rc) {
-            Write-Host '::warning::Runner.rc not found, icon resource skipped'
-          } elseif ((Get-Content $rc.FullName -Raw) -notmatch 'IDI_APP_ICON') {
-            Add-Content -Path $rc.FullName -Value 'IDI_APP_ICON ICON "resources\\Runner.ico"' -NoNewline
-            Write-Host "Added IDI_APP_ICON to $($rc.FullName)"
-          }
+          # Файл, который читает Runner.rc шаблона.
+          Copy-Item -Force assets\icon\app_icon.ico "$res\app_icon.ico"
+          Write-Host "app_icon.ico: $((Get-Item "$res\app_icon.ico").Length) bytes"
 
-          # 2) Точка входа: имя файла в шаблоне менялось (runner.cpp/main.cpp).
-          $entry = Get-ChildItem -Recurse -Path windows -Include 'runner.cpp','main.cpp' |
-            Where-Object { (Get-Content $_.FullName -Raw) -match 'WinMain' } |
-            Select-Object -First 1
-          if (-not $entry) {
-            Write-Host '::warning::WinMain entry point not found, SetIcon skipped'
+          # Диагностика связки: Runner.rc ссылается на app_icon.ico,
+          # resource.h объявляет IDI_APP_ICON.
+          $rc = 'windows\runner\Runner.rc'
+          if (Test-Path $rc) {
+            $rcText = Get-Content $rc -Raw
+            Write-Host "Runner.rc references app_icon.ico: $($rcText -match 'app_icon\.ico')"
+            Write-Host "Runner.rc has IDI_APP_ICON: $($rcText -match 'IDI_APP_ICON')"
           } else {
-            $src = Get-Content $entry.FullName -Raw
-            Write-Host "Entry point: $($entry.FullName)"
-            if ($src -notmatch 'SetIcon') {
-              $winMain = $src.IndexOf('WinMain')
-              $brace = $src.IndexOf('{', $winMain)
-              if ($brace -lt 0) {
-                Write-Host '::warning::WinMain body not found, SetIcon skipped'
-              } else {
-                # LoadIcon(NULL, ...) — текущий модуль, поэтому не зависим от
-                # имени параметра HINSTANCE в шаблоне. Комментарий ASCII.
-                $inject = "`r`n  // Window icon from resources\Runner.ico.`r`n"
-                $inject += "  SetIcon(LoadIcon(NULL, MAKEINTRESOURCE(IDI_APP_ICON)), TRUE);`r`n"
-                Set-Content -Path $entry.FullName -Value ($src.Insert($brace + 1, $inject)) -NoNewline -Encoding utf8
-                Write-Host 'SetIcon injected'
-              }
-            }
+            Write-Host '::warning::Runner.rc not found, icon resource not wired'
           }
-
-          # 3) Диагностика: компилируется ли Runner.rc вообще.
-          $cmake = Get-Content windows\CMakeLists.txt -Raw
-          Write-Host "CMakeLists mentions Runner.rc: $($cmake -match 'Runner\.rc')"
-          Write-Host "CMakeLists mentions .rc: $($cmake -match '\.rc')"
-          Get-ChildItem -Recurse -Path windows -Include '*.cpp' | ForEach-Object {
-            Write-Host "cpp: $($_.FullName.Substring((Get-Location).Path.Length))"
+          $resH = 'windows\runner\resource.h'
+          if (Test-Path $resH) {
+            Write-Host "resource.h has IDI_APP_ICON: $((Get-Content $resH -Raw) -match 'IDI_APP_ICON')"
+          } else {
+            Write-Host '::warning::resource.h not found'
           }
-          Get-ChildItem -Recurse -Path windows\runner | ForEach-Object {
-            Write-Host "runner file: $($_.Name)"
-          }
-          Write-Host '--- windows/CMakeLists.txt (tail) ---'
-          Write-Host (($cmake -split "`n") | Select-Object -Last 40 | Out-String)
 
       - name: Install dependencies
         run: flutter pub get
