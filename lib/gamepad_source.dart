@@ -44,21 +44,28 @@ class PluginGamepadSource implements GamepadSource {
     return _inputs ??= gp.Gamepads.normalizedEvents.map(_normalize);
   }
 
+  /// Единый поток статуса: сюда идут и события подключения, и результат
+  /// [prime]. Раньше status отдавал поток плагина, а prime писал в
+  /// собственный контроллер — контроллер, включённый до запуска приложения,
+  /// в UI не появлялся.
   @override
   Stream<GamepadStatus> get status {
-    return _status ??=
-        gp.Gamepads.connectionEvents.map(
-          (event) => GamepadStatus(
-            connected: event.type == gp.GamepadConnectionEventType.connected,
-            name: event.name,
-          ),
-        );
+    if (_status == null) {
+      // События подключения привязываются при первом чтении потока.
+      _bindConnectionEvents();
+      _status = _statusController.stream;
+    }
+    return _status!;
   }
+
+  final StreamController<GamepadStatus> _statusController =
+      StreamController<GamepadStatus>.broadcast();
 
   @override
   Future<void> prime() async {
     try {
-      // Устройства, подключённые до запуска приложения.
+      // Устройства, подключённые до запуска приложения: плагин сообщает о
+      // них только через connectionEvents, поэтому запрашиваем list().
       final pads = await gp.Gamepads.list();
       if (pads.isEmpty) return;
       final first = pads.first;
@@ -70,8 +77,23 @@ class PluginGamepadSource implements GamepadSource {
     }
   }
 
-  final StreamController<GamepadStatus> _statusController =
-      StreamController<GamepadStatus>.broadcast();
+  /// События подключения плагина -> [_statusController].
+  void _bindConnectionEvents() {
+    try {
+      gp.Gamepads.connectionEvents.listen(
+        (event) => _statusController.add(
+          GamepadStatus(
+            connected:
+                event.type == gp.GamepadConnectionEventType.connected,
+            name: event.name,
+          ),
+        ),
+        onError: (_) {},
+      );
+    } catch (_) {
+      // На платформах без реализации плагина событий подключения нет.
+    }
+  }
 
   /// Нормализованное событие плагина -> нейтральный [GamepadInputKind].
   ///

@@ -27,3 +27,8 @@ Thumbs.db
 *.jks
 *.keystore
 key.properties
+# Файл с паролем keystore, который создаёт tools/create-keystore.ps1
+mwttt-keystore-password.txt
+
+# Local AI HTML demo preview
+.mwai_preview/

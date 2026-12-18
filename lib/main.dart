@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -20,7 +22,30 @@ const Color kMarkOColor = Color(0xFFFFB300);
 /// Акцент плашки обновления.
 const Color kUpdateAccent = Color(0xFF4DD0E1);
 
-void main() => runApp(const TicTacToeApp());
+void main() {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  // Пустое окно вместо ошибки — худший сценарий: пользователь не знает,
+  // что произошло. Любое падение показываем на экране.
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    _reportStartupError(details.exception, details.stack);
+  };
+
+  PlatformDispatcher.instance.onError = (error, stack) {
+    _reportStartupError(error, stack);
+    return true;
+  };
+
+  runApp(const TicTacToeApp());
+}
+
+/// Печатает ошибку в консоль; в release-сборке Windows это видно в терминале,
+/// запущенного рядом с EXE.
+void _reportStartupError(Object error, StackTrace? stack) {
+  debugPrint('mwTTT: ошибка времени выполнения: $error');
+  if (stack != null) debugPrint(stack.toString());
+}
 
 class TicTacToeApp extends StatelessWidget {
   const TicTacToeApp({
@@ -100,11 +125,26 @@ class _HomePageState extends State<HomePage> {
   /// Звук включён по умолчанию.
   bool _soundOn = true;
 
-  late final SoundPlayer _sound =
-      widget.soundPlayer ?? AudioplayersSoundPlayer();
+  late final SoundPlayer _sound = _initSound();
+  late final GamepadSource _gamepad = _initGamepad();
 
-  late final GamepadSource _gamepad =
-      widget.gamepadSource ?? PluginGamepadSource();
+  /// Нативный плагин может упасть на платформе без реализации — тогда игра
+  /// продолжает работать без звука/контроллера вместо пустого экрана.
+  SoundPlayer _initSound() {
+    try {
+      return widget.soundPlayer ?? AudioplayersSoundPlayer();
+    } catch (_) {
+      return SilentSoundPlayer();
+    }
+  }
+
+  GamepadSource _initGamepad() {
+    try {
+      return widget.gamepadSource ?? PluginGamepadSource();
+    } catch (_) {
+      return FakeGamepadSource();
+    }
+  }
 
   StreamSubscription<GamepadInputKind>? _gamepadSub;
   StreamSubscription<GamepadStatus>? _gamepadStatusSub;
@@ -135,12 +175,20 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
-    _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);
-    _gamepadStatusSub = _gamepad.status.listen(_onGamepadStatus);
-    _gamepad.prime();
-    _checkForUpdate();
+    // Плагины поднимаются после первого кадра: синхронный вызов в initState
+    // ронял виджет целиком и давал пустое окно на Windows.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      try {
+        _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);
+        _gamepadStatusSub = _gamepad.status.listen(_onGamepadStatus);
+      } catch (_) {
+        // Контроллер недоступен на этой платформе — играем без него.
+      }
+      unawaited(_gamepad.prime());
+      unawaited(_checkForUpdate());
+    });
   }
-
   /// Подключение/отключение контроллера — только для диагностики.
   void _onGamepadStatus(GamepadStatus status) {
     if (!mounted) return;
@@ -463,6 +511,9 @@ class _UpdateBanner extends StatelessWidget {
   final ReleaseInfo release;
   final VoidCallback onDismiss;
 
+  /// Имя артефакта для текущей платформы (подсказка, что качать).
+  String? get asset => updateAssetForPlatform(defaultTargetPlatform);
+
   @override
   Widget build(BuildContext context) {
     return Material(
@@ -476,9 +527,21 @@ class _UpdateBanner extends StatelessWidget {
             const Icon(Icons.system_update_alt, size: 20, color: kUpdateAccent),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                'Вышло обновление ${release.tagName}',
-                style: const TextStyle(fontSize: 13),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  Text(
+                    'Вышло обновление ${release.tagName}',
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                  // На какой платформе какой файл — чтобы не гадать.
+                  if (asset != null) ...<Widget>[
+                    Text(
+                      asset,
+                      style: const TextStyle(fontSize: 11, color: Colors.white54),
+                    ),
+                  ],
+                ],
               ),
             ),
             TextButton(

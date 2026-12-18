@@ -1,7 +1,7 @@
 name: mwttt
 description: Минималистичные крестики-нолики (hot-seat) для Windows, Linux и Android.
 publish_to: 'none'
-version: 0.4.0+9
+version: 0.5.0+11
 
 environment:
   sdk: '>=3.9.0 <4.0.0'
@@ -13,8 +13,10 @@ dependencies:
   audioplayers: ^6.8.1
   # Геймпад: крестовина, стики и кнопки на Android, Windows, Linux.
   gamepads: ^0.1.16
-  # Проверка обновлений через GitHub Releases API (Windows-сборка).
+  # Проверка обновлений через GitHub Releases API (все платформы).
   http: ^1.0.0
+  # Открытие страницы релиза в браузере по умолчанию (Android/Windows/Linux).
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

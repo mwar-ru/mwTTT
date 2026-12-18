@@ -80,10 +80,52 @@ void main() {
     });
   });
 
-  group('открытие ссылки', () {
-    test('артиcmd для Windows открывает браузер по умолчанию', () {
-      final args = openUrlArguments('https://example.com/r');
-      expect(args, <String>['/c', 'start', '', 'https://example.com/r']);
+  group('проверка ссылки перед запуском', () {
+    test('https-ссылка на релизы проекта разрешена', () {
+      expect(
+        isSafeReleaseUrl('https://github.com/mwar-ru/mwTTT/releases/tag/v0.5.0'),
+        isTrue,
+      );
+    });
+
+    test('чужой домен, http и мусорные строки запрещены', () {
+      // Ссылка уходит в системный лаунчер, поэтому чужие адреса отсекаются.
+      expect(isSafeReleaseUrl('https://evil.example.com/r'), isFalse);
+      expect(isSafeReleaseUrl('http://github.com/mwar-ru/mwTTT/releases'), isFalse);
+      expect(isSafeReleaseUrl('https://github.com/other/repo/releases'), isFalse);
+      expect(isSafeReleaseUrl('cmd /c del /q'), isFalse);
+      expect(isSafeReleaseUrl('file:///C:/Windows'), isFalse);
+      expect(isSafeReleaseUrl(''), isFalse);
+    });
+
+    test('openReleaseUrl не зовёт лаунчер для непроверенной ссылки', () async {
+      var called = false;
+      final ok = await openReleaseUrl(
+        'https://evil.example.com/r',
+        launcher: (_) async {
+          called = true;
+          return true;
+        },
+      );
+
+      expect(ok, isFalse);
+      expect(called, isFalse, reason: 'непроверенная ссылка не должна открываться');
+    });
+
+    test('openReleaseUrl отдаёт результат лаунчера', () async {
+      final ok = await openReleaseUrl(
+        'https://github.com/mwar-ru/mwTTT/releases',
+        launcher: (_) async => true,
+      );
+      expect(ok, isTrue);
+    });
+
+    test('падение лаунчера не пробрасывается наружу', () async {
+      final ok = await openReleaseUrl(
+        'https://github.com/mwar-ru/mwTTT/releases',
+        launcher: (_) => throw const FormatException('нет браузера'),
+      );
+      expect(ok, isFalse);
     });
   });
 
@@ -103,20 +145,28 @@ void main() {
       );
     });
 
-    test('проверка обновлений включена только на Windows', () {
-      final previous = debugDefaultTargetPlatformOverride;
-      try {
-        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        expect(kSupportsUpdateCheck, isTrue);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.android;
-        expect(kSupportsUpdateCheck, isFalse);
-
-        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
-        expect(kSupportsUpdateCheck, isFalse);
-      } finally {
-        debugDefaultTargetPlatformOverride = previous;
+    test('проверка обновлений включена на всех платформах', () {
+      // Обновление есть на каждой платформе с релизами — гейт по платформе
+      // больше не нужен, кроме веба.
+      for (final platform in TargetPlatform.values) {
+        final previous = debugDefaultTargetPlatformOverride;
+        try {
+          debugDefaultTargetPlatformOverride = platform;
+          expect(kSupportsUpdateCheck, isTrue, reason: '$platform');
+        } finally {
+          debugDefaultTargetPlatformOverride = previous;
+        }
       }
+    });
+
+    test('артефакт релиза соответствует платформе', () {
+      expect(
+        updateAssetForPlatform(TargetPlatform.windows),
+        'mwttt-windows.zip',
+      );
+      expect(updateAssetForPlatform(TargetPlatform.android), 'mwttt-android.apk');
+      expect(updateAssetForPlatform(TargetPlatform.linux), 'mwttt-linux.tar.gz');
+      expect(updateAssetForPlatform(TargetPlatform.fuchsia), isNull);
     });
 
     test('API-адрес указывает на релизы проекта', () {

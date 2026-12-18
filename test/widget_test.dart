@@ -210,10 +210,6 @@ void main() {
   });
 
   testWidgets('релиз новее текущей версии показывает плашку обновления', (tester) async {
-    // Платформа подменяется на Windows: без неё проверка выключена.
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-
     await tester.pumpWidget(
       appWithUpdate(
         release: const ReleaseInfo(
@@ -234,10 +230,39 @@ void main() {
     expect(find.byKey(const Key('update-banner')), findsNothing);
   });
 
-  testWidgets('текущая версия в релизе не предлагает обновление', (tester) async {
-    debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+  testWidgets('плашка предлагает обновление на любой платформе', (tester) async {
+    // Раньше проверка была только на Windows; теперь релиз один для всех
+    // платформ, поэтому плашка обязательна везде.
+    for (final platform in <TargetPlatform>[
+      TargetPlatform.windows,
+      TargetPlatform.android,
+      TargetPlatform.linux,
+    ]) {
+      debugDefaultTargetPlatformOverride = platform;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
 
+      await tester.pumpWidget(
+        appWithUpdate(
+          release: const ReleaseInfo(
+            tagName: 'v9.9.9',
+            url: 'https://github.com/mwar-ru/mwTTT/releases/tag/v9.9.9',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const Key('update-banner')),
+        findsOneWidget,
+        reason: 'на $platform плашка обязательна',
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('текущая версия в релизе не предлагает обновление', (tester) async {
     await tester.pumpWidget(
       appWithUpdate(
         release: ReleaseInfo(
