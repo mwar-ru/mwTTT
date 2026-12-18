@@ -219,10 +219,10 @@ jobs:
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
 
-      # Иконка ставится ПОСЛЕ генерации каркаса: Runner.rc из шаблона
-      # ссылается на resources\Runner.ico, а сам .ico подменяется нашим.
-      # Проверяем, что ссылка действительно есть — иначе EXE соберётся
-      # с дефолтной иконкой Flutter молча.
+      # Иконка ставится ПОСЛЕ генерации каркаса. Шаблон Flutter 3.50 не
+      # содержит строки ICO в Runner.rc, поэтому ресурс дописывается нами,
+      # а в runner.cpp внедряется SetIcon (иначе окно и таскбар остаются
+      # с дефолтной иконкой Flutter).
       - name: Apply app icon
         shell: pwsh
         run: |
@@ -231,23 +231,45 @@ jobs:
           if (-not (Test-Path windows\runner\resources\Runner.ico)) {
             throw 'Runner.ico not found after copy'
           }
-          $rc = Get-Content windows\runner\Runner.rc -Raw
           Write-Host "Runner.ico size: $((Get-Item windows\runner\resources\Runner.ico).Length) bytes"
-          if ($rc -notmatch 'Runner\.ico') {
-            throw 'Runner.rc does not reference resources\Runner.ico'
+
+          # 1) Ресурс иконки в Runner.rc.
+          $rc = Get-ChildItem -Recurse -Path windows -Filter 'Runner.rc' | Select-Object -First 1
+          if (-not $rc) { throw 'Runner.rc not found under windows/' }
+          Write-Host "Runner.rc: $($rc.FullName)"
+          $rcText = Get-Content $rc.FullName -Raw
+          if ($rcText -notmatch 'IDI_APP_ICON') {
+            # Ресурсы вне BEGIN/END допустимы для rc.exe; дубль IDI_SMALL
+            # не добавляем — в шаблоне он обычно уже есть.
+            Add-Content -Path $rc.FullName -Value 'IDI_APP_ICON ICON "resources\\Runner.ico"' -NoNewline
           }
-          # Иконка в таскбаре/окне задаётся не только в .rc, но и вызовом
-          # SetIcon в main.cpp — без него окно показывается с дефолтной.
+          if ((Get-Content $rc.FullName -Raw) -notmatch 'IDI_APP_ICON') {
+            throw 'Failed to add IDI_APP_ICON to Runner.rc'
+          }
+
+          # Runner.rc должен компилироваться: проверяем, что CMake его знает.
+          $cmake = Get-Content windows\CMakeLists.txt -Raw
+          Write-Host "CMakeLists mentions Runner.rc: $($cmake -match 'Runner\.rc')"
+
+          # 2) SetIcon в runner.cpp. Имя параметра HINSTANCE в шаблоне может
+          # отличаться, поэтому LoadIcon вызывается с NULL (текущий модуль).
+          # Комментарий намеренно ASCII: Set-Content пишет файл в кодировке,
+          # которая не переживёт кириллицу в UTF-8 без явного BOM.
           $cpp = 'windows\runner\runner.cpp'
           $src = Get-Content $cpp -Raw
-          if ($src -notmatch 'IDI_APP_ICON') {
-            $src = $src -replace '(WinMain\(HINSTANCE instance, HINSTANCE previous_instance, LPWSTR command_line, int show_command\) \{)',
-              "$1\r\n  // Иконка окна: берётся из ресурса, собранного из resources\\Runner.ico.\r\n  SetIcon(LoadIcon(instance, MAKEINTRESOURCE(IDI_APP_ICON)), TRUE);\r\n  SetIcon(LoadIcon(instance, MAKEINTRESOURCE(IDI_SMALL)), FALSE);"
-            Set-Content -Path $cpp -Value $src -NoNewline
+          if ($src -notmatch 'SetIcon') {
+            $winMain = $src.IndexOf('WinMain')
+            if ($winMain -lt 0) { throw 'WinMain not found in runner.cpp' }
+            $brace = $src.IndexOf('{', $winMain)
+            if ($brace -lt 0) { throw 'WinMain body not found in runner.cpp' }
+            $inject = "`r`n  // Window icon from the resource built out of resources\Runner.ico.`r`n"
+            $inject += "  SetIcon(LoadIcon(NULL, MAKEINTRESOURCE(IDI_APP_ICON)), TRUE);`r`n"
+            Set-Content -Path $cpp -Value ($src.Insert($brace + 1, $inject)) -NoNewline -Encoding utf8
           }
-          if ((Get-Content $cpp -Raw) -notmatch 'IDI_APP_ICON') {
+          if ((Get-Content $cpp -Raw) -notmatch 'SetIcon') {
             throw 'Failed to inject SetIcon into runner.cpp'
           }
+          Write-Host 'App icon applied: Runner.rc + SetIcon in runner.cpp'
 
       - name: Install dependencies
         run: flutter pub get
