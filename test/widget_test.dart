@@ -31,7 +31,8 @@ class _NoUpdateChecker implements UpdateChecker {
 /// Экран вместо пустого окна: при падении пользователь должен видеть
 /// причину, а не чёрный прямоугольник. Это ровно тот случай, который
 /// выглядел как «пустое окно» на Windows.
-groupWidgets('экран ошибки', () {
+void main() {
+group('экран ошибки', () {
   testWidgets('CrashScreen показывает текст ошибки', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
@@ -48,7 +49,7 @@ groupWidgets('экран ошибки', () {
   });
 });
 
-groupWidgets('лог падений', () {
+group('лог падений', () {
   test('CrashLog.write создаёт файл с версией и платформой', () {
     CrashLog.write(error: StateError('тестовая ошибка'));
 
@@ -84,7 +85,6 @@ Widget appWithUpdate({ReleaseInfo? release}) => TicTacToeApp(
       updateChecker: FakeUpdateChecker(release),
     );
 
-void main() {
   testWidgets('клик мышью ставит символ текущего игрока', (tester) async {
     await tester.pumpWidget(app());
 
