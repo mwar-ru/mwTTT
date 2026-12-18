@@ -126,8 +126,24 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build APK
-        run: flutter build apk --release
+      # Maven Central периодически отдаёт 429 Too Many Requests на скачивание
+      # Kotlin-артефактов: это транзитный сбой инфраструктуры, а не ошибка
+      # проекта, поэтому сборка повторяется с паузой.
+      - name: Build APK (with retry on transient network errors)
+        run: |
+          attempt=1
+          max=4
+          delay=30
+          until flutter build apk --release; do
+            if [ "$attempt" -ge "$max" ]; then
+              echo '::error::flutter build apk failed after '"$attempt"' attempts'
+              exit 1
+            fi
+            echo "Build attempt $attempt failed; retrying in ${delay}s"
+            sleep "$delay"
+            attempt=$((attempt + 1))
+            delay=$((delay * 2))
+          done
 
       # app-release.apk ничего не говорит пользователю, поэтому артефакт
       # переименовываем в mwttt-android.apk — по образцу остальных платформ.
