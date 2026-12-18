@@ -22,6 +22,9 @@
 ### Fixed
 - `encodeWav`: отсчёт дополнительно зажимается в диапазон int16 — округление
   full-scale больше не может переполнить `setInt16`.
+- CI Linux: установлены dev-пакеты GStreamer (`libgstreamer1.0-dev`,
+  `libgstreamer-plugins-base1.0-dev`) — плагин `audioplayers_linux` требует
+  `gstreamer-1.0`, `gstreamer-app-1.0` и `gstreamer-audio-1.0` через pkg-config.
 
 ### Changed
 - `TicTacToeApp`/`HomePage` принимают внедряемый `SoundPlayer` — виджет-тесты
