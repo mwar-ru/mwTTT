@@ -35,7 +35,8 @@ void main() {
 group('экран ошибки', () {
   testWidgets('CrashScreen показывает текст ошибки', (tester) async {
     await tester.pumpWidget(
-      const MaterialApp(
+      // Без const: StateError и StackTrace.current не являются константами.
+      MaterialApp(
         home: CrashScreen(
           title: 'Ошибка интерфейса',
           error: StateError('плагин аудио упал'),
