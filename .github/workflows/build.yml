@@ -219,57 +219,65 @@ jobs:
           Copy-Item -Recurse scaffold\windows windows
           Remove-Item -Recurse -Force scaffold
 
-      # Иконка ставится ПОСЛЕ генерации каркаса. Шаблон Flutter 3.50 не
-      # содержит строки ICO в Runner.rc, поэтому ресурс дописывается нами,
-      # а в runner.cpp внедряется SetIcon (иначе окно и таскбар остаются
-      # с дефолтной иконкой Flutter).
+      # Иконка ставится ПОСЛЕ генерации каркаса. Шаблон Flutter 3.50 может
+      # отличаться от версии к версии (имена файлов, наличие ICO-строки),
+      # поэтому шаг сам находит файлы и не роняет сборку: иконка — косметика,
+      # потерянный EXE хуже.
       - name: Apply app icon
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+
           New-Item -ItemType Directory -Force -Path windows\runner\resources | Out-Null
           Copy-Item -Force assets\icon\app_icon.ico windows\runner\resources\Runner.ico
-          if (-not (Test-Path windows\runner\resources\Runner.ico)) {
-            throw 'Runner.ico not found after copy'
-          }
-          Write-Host "Runner.ico size: $((Get-Item windows\runner\resources\Runner.ico).Length) bytes"
+          Write-Host "Runner.ico: $((Get-Item windows\runner\resources\Runner.ico).Length) bytes"
 
           # 1) Ресурс иконки в Runner.rc.
           $rc = Get-ChildItem -Recurse -Path windows -Filter 'Runner.rc' | Select-Object -First 1
-          if (-not $rc) { throw 'Runner.rc not found under windows/' }
-          Write-Host "Runner.rc: $($rc.FullName)"
-          $rcText = Get-Content $rc.FullName -Raw
-          if ($rcText -notmatch 'IDI_APP_ICON') {
-            # Ресурсы вне BEGIN/END допустимы для rc.exe; дубль IDI_SMALL
-            # не добавляем — в шаблоне он обычно уже есть.
+          if (-not $rc) {
+            Write-Host '::warning::Runner.rc not found, icon resource skipped'
+          } elseif ((Get-Content $rc.FullName -Raw) -notmatch 'IDI_APP_ICON') {
             Add-Content -Path $rc.FullName -Value 'IDI_APP_ICON ICON "resources\\Runner.ico"' -NoNewline
-          }
-          if ((Get-Content $rc.FullName -Raw) -notmatch 'IDI_APP_ICON') {
-            throw 'Failed to add IDI_APP_ICON to Runner.rc'
+            Write-Host "Added IDI_APP_ICON to $($rc.FullName)"
           }
 
-          # Runner.rc должен компилироваться: проверяем, что CMake его знает.
+          # 2) Точка входа: имя файла в шаблоне менялось (runner.cpp/main.cpp).
+          $entry = Get-ChildItem -Recurse -Path windows -Include 'runner.cpp','main.cpp' |
+            Where-Object { (Get-Content $_.FullName -Raw) -match 'WinMain' } |
+            Select-Object -First 1
+          if (-not $entry) {
+            Write-Host '::warning::WinMain entry point not found, SetIcon skipped'
+          } else {
+            $src = Get-Content $entry.FullName -Raw
+            Write-Host "Entry point: $($entry.FullName)"
+            if ($src -notmatch 'SetIcon') {
+              $winMain = $src.IndexOf('WinMain')
+              $brace = $src.IndexOf('{', $winMain)
+              if ($brace -lt 0) {
+                Write-Host '::warning::WinMain body not found, SetIcon skipped'
+              } else {
+                # LoadIcon(NULL, ...) — текущий модуль, поэтому не зависим от
+                # имени параметра HINSTANCE в шаблоне. Комментарий ASCII.
+                $inject = "`r`n  // Window icon from resources\Runner.ico.`r`n"
+                $inject += "  SetIcon(LoadIcon(NULL, MAKEINTRESOURCE(IDI_APP_ICON)), TRUE);`r`n"
+                Set-Content -Path $entry.FullName -Value ($src.Insert($brace + 1, $inject)) -NoNewline -Encoding utf8
+                Write-Host 'SetIcon injected'
+              }
+            }
+          }
+
+          # 3) Диагностика: компилируется ли Runner.rc вообще.
           $cmake = Get-Content windows\CMakeLists.txt -Raw
           Write-Host "CMakeLists mentions Runner.rc: $($cmake -match 'Runner\.rc')"
-
-          # 2) SetIcon в runner.cpp. Имя параметра HINSTANCE в шаблоне может
-          # отличаться, поэтому LoadIcon вызывается с NULL (текущий модуль).
-          # Комментарий намеренно ASCII: Set-Content пишет файл в кодировке,
-          # которая не переживёт кириллицу в UTF-8 без явного BOM.
-          $cpp = 'windows\runner\runner.cpp'
-          $src = Get-Content $cpp -Raw
-          if ($src -notmatch 'SetIcon') {
-            $winMain = $src.IndexOf('WinMain')
-            if ($winMain -lt 0) { throw 'WinMain not found in runner.cpp' }
-            $brace = $src.IndexOf('{', $winMain)
-            if ($brace -lt 0) { throw 'WinMain body not found in runner.cpp' }
-            $inject = "`r`n  // Window icon from the resource built out of resources\Runner.ico.`r`n"
-            $inject += "  SetIcon(LoadIcon(NULL, MAKEINTRESOURCE(IDI_APP_ICON)), TRUE);`r`n"
-            Set-Content -Path $cpp -Value ($src.Insert($brace + 1, $inject)) -NoNewline -Encoding utf8
+          Write-Host "CMakeLists mentions .rc: $($cmake -match '\.rc')"
+          Get-ChildItem -Recurse -Path windows -Include '*.cpp' | ForEach-Object {
+            Write-Host "cpp: $($_.FullName.Substring((Get-Location).Path.Length))"
           }
-          if ((Get-Content $cpp -Raw) -notmatch 'SetIcon') {
-            throw 'Failed to inject SetIcon into runner.cpp'
+          Get-ChildItem -Recurse -Path windows\runner | ForEach-Object {
+            Write-Host "runner file: $($_.Name)"
           }
-          Write-Host 'App icon applied: Runner.rc + SetIcon in runner.cpp'
+          Write-Host '--- windows/CMakeLists.txt (tail) ---'
+          Write-Host (($cmake -split "`n") | Select-Object -Last 40 | Out-String)
 
       - name: Install dependencies
         run: flutter pub get
