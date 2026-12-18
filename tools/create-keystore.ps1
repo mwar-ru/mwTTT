@@ -174,7 +174,10 @@ function Find-Keytool {
         "$env:LOCALAPPDATA\Android\Android Studio",
         "$env:ProgramFiles\Eclipse Adoptium",
         "$env:ProgramFiles\Java",
-        "$env:ProgramFiles\Microsoft\jdk'
+        "$env:ProgramFiles\Microsoft\jdk",
+        "$env:ProgramFiles\Eclipse Foundation",
+        "$env:ProgramFiles\Zulu",
+        "$env:LOCALAPPDATA\Programs\Android Studio"
     )
 
     foreach ($root in $roots) {
@@ -417,13 +420,14 @@ if ($autoPasswords) {
 Write-Step 'Шаг 5 из 6. Создание keystore'
 
 $expiry = (Get-Date).AddYears($ValidityYears).ToString('dd.MM.yyyy')
+$validityDays = $ValidityYears * 365
 
 Write-Host ''
 Write-Host "    Команда:" -ForegroundColor Gray
 Write-Host "    keytool -genkeypair -v" -ForegroundColor DarkGray
 Write-Host "      -keystore `"$keystorePath`"" -ForegroundColor DarkGray
 Write-Host "      -alias $Alias" -ForegroundColor DarkGray
-Write-Host "      -keyalg RSA -keysize $KeySize -validity $(( $ValidityYears ) * 365)" -ForegroundColor DarkGray
+Write-Host "      -keyalg RSA -keysize $KeySize -validity $validityDays" -ForegroundColor DarkGray
 Write-Host "      -dname `"$dn`"" -ForegroundColor DarkGray
 Write-Host ''
 
@@ -436,7 +440,7 @@ $keytoolArgs = @(
     '-alias', $Alias,
     '-keyalg', 'RSA',
     '-keysize', $KeySize.ToString(),
-    '-validity', ($ValidityYears * 365).ToString(),
+    '-validity', $validityDays.ToString(),
     '-dname', $dn,
     '-sigalg', 'SHA256withRSA'
 )
