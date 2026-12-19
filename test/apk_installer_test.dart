@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mwttt/apk_installer.dart';
@@ -143,5 +144,40 @@ void main() {
   test('имя файла по умолчанию фиксировано', () {
     expect(kApkFileName, 'mwttt-update.apk');
     expect(apkDownloadPath('/cache'), endsWith(kApkFileName));
+  });
+
+  group('каталог для файла обновления', () {
+    // На десктопе путь берётся из path_provider. В unit-тестах плагин
+    // не инициализирован, поэтому мокируем его нативный канал: для
+    // Windows/Linux getDownloadsDirectory/getTemporaryDirectory ходят в
+    // канал plugins.flutter.io/path_provider.
+    test('десктоп получает непустой каталог, а не null (регресс 0.6.7)', () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+      // channel 'path_provider' (MethodChannel в path_provider_android и
+      // в десктоп-реализации): методы getDownloadsDirectory /
+      // getTemporaryDirectory. Отдаём фиксированный путь на оба.
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('plugins.flutter.io/path_provider'),
+        (call) async => '${temp.path}${Platform.pathSeparator}dl',
+      );
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/path_provider'),
+          null,
+        ),
+      );
+
+      final previous = debugDefaultTargetPlatformOverride;
+      try {
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+        final dir = await apkCacheDirectory();
+        // Ключевое: не null. Раньше десктоп отсёквдался и получал null.
+        expect(dir, isNotNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = previous;
+      }
+    });
   });
 }

@@ -37,5 +37,8 @@ mwttt-windows*/
 mwttt-run.log
 crash.log
 
+# Локальные инструкции для ИИ-агента — не часть репозитория.
+AGENTS.md
+
 # Local AI HTML demo preview
 .mwai_preview/

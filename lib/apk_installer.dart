@@ -22,6 +22,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'logger.dart';
 
@@ -122,28 +123,52 @@ Future<InstallResult> _openViaChannel(String path) async {
 /// Можно ли запускать установку на текущей платформе.
 bool get installSupported => !kIsWeb && Platform.isAndroid;
 
-/// Каталог, в котором хранится скачанный APK.
+/// Каталог, в котором хранится скачанный файл обновления.
 ///
-/// Это каталог кэша приложения (getCacheDir): он доступен приложению и
-/// покрывается FileProvider. Directory.systemTemp на Android НЕ подходит —
-/// он ведёт в /data/local/tmp, который FileProvider не отдаёт.
+/// Платформы различаются принципиально:
 ///
-/// Путь запрашивается у нативного кода; при недоступности канала
-/// возвращается null, и скачивание не запускается.
+/// - **Android** — каталог кэша приложения (getCacheDir): он доступен
+///   приложению и покрывается FileProvider, который отдаёт файл системному
+///   установщику. `Directory.systemTemp` на Android НЕ подходит — он ведёт
+///   в /data/local/tmp, который FileProvider не отдаёт. Путь запрашивается
+///   у нативного кода через MethodChannel.
+/// - **Windows / Linux / macOS** — каталог загрузок пользователя
+///   (`getDownloadsDirectory`) либо, если его нет, временный каталог
+///   приложения. Здесь нет ни FileProvider, ни системного установщика: файл
+///   просто кладётся на диск и открывается проводником. Раньше эта ветка
+///   возвращала null (проверка `installSupported` отсёквала десктоп), и
+///   кнопка «Скачать» на десктопе писала «не удалось определить папку».
 Future<String?> apkCacheDirectory() async {
-  if (!installSupported) return null;
-  try {
-    final path = await kInstallerChannel.invokeMethod<String>('cacheDir');
-    if (path == null || path.isEmpty) {
-      AppLog.warn('apk: нативный код не вернул каталог кэша');
+  // Android идёт нативным каналом: там FileProvider требует именно cacheDir.
+  if (!kIsWeb && Platform.isAndroid) {
+    try {
+      final path = await kInstallerChannel.invokeMethod<String>('cacheDir');
+      if (path == null || path.isEmpty) {
+        AppLog.warn('apk: нативный код не вернул каталог кэша');
+        return null;
+      }
+      return path;
+    } on MissingPluginException catch (error) {
+      AppLog.warn('apk: каталог кэша недоступен ($error)');
+      return null;
+    } on PlatformException catch (error) {
+      AppLog.warn('apk: ошибка каталога кэша (${error.code})');
       return null;
     }
-    return path;
-  } on MissingPluginException catch (error) {
-    AppLog.warn('apk: каталог кэша недоступен ($error)');
-    return null;
-  } on PlatformException catch (error) {
-    AppLog.warn('apk: ошибка каталога кэша (${error.code})');
+  }
+
+  // Десктоп: каталог загрузок, иначе временный каталог приложения.
+  try {
+    final downloads = await getDownloadsDirectory();
+    if (downloads != null) {
+      AppLog.stage('apk: каталог загрузок — ${downloads.path}');
+      return downloads.path;
+    }
+    final temp = await getTemporaryDirectory();
+    AppLog.stage('apk: каталог загрузок недоступен, беру временный — ${temp.path}');
+    return temp.path;
+  } catch (error) {
+    AppLog.error('apk: не удалось определить каталог для файла', error);
     return null;
   }
 }
