@@ -122,7 +122,12 @@ const double kGamepadDeadZone = 0.6;
 /// запросить методом list. Без этого на Windows геймпад, включённый раньше
 /// окна, выглядит «не работающим», хотя события потом приходят.
 class GamepadStatus {
-  const GamepadStatus({this.connected = false, this.name, this.note});
+  const GamepadStatus({
+    this.connected = false,
+    this.name,
+    this.note,
+    this.vendorId,
+  });
 
   /// Хотя бы один контроллер виден приложению.
   final bool connected;
@@ -135,6 +140,12 @@ class GamepadStatus {
   /// Нужна для диагностики: без неё «геймпад не работает» неотличим от
   /// «подписка вообще не завелась», и починить такое по описанию нельзя.
   final String? note;
+
+  /// Идентификатор производителя (Microsoft 0x045E, Sony 0x054C).
+  ///
+  /// Нужен для определения раскладки кнопок: Xbox и PlayStation различаются
+  /// не только подписями, но и формой кнопок (буквы в кружках против символов).
+  final int? vendorId;
 
   /// Короткая строка для интерфейса: по ней видно, дошёл ли контроллер
   /// до приложения вообще.

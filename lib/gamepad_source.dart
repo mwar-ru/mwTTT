@@ -194,9 +194,14 @@ class PluginGamepadSource implements GamepadSource {
       }
 
       _emptyStreak = 0;
-      final name = pads.first.name;
+      final first = pads.first;
+      final name = first.name;
       AppLog.stage('gamepad: list() НАШЁЛ ${pads.length} -> "$name"');
-      _publish(GamepadStatus(connected: true, name: name));
+      _publish(GamepadStatus(
+        connected: true,
+        name: name,
+        vendorId: first.vendorId,
+      ));
     } catch (error, stack) {
       // Платформы без реализации или сбой плагина — не фатально,
       // но причину показываем и логируем, иначе «геймпад не работает»

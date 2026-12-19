@@ -7,13 +7,15 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import 'game.dart';
-import 'gamepad.dart';
-import 'gamepad_source.dart';
 import 'apk_downloader.dart';
 import 'apk_installer.dart';
 import 'bundle_check.dart';
+import 'control_icons.dart';
+import 'controls.dart';
 import 'desktop_updater.dart';
+import 'game.dart';
+import 'gamepad.dart';
+import 'gamepad_source.dart';
 import 'logger.dart';
 import 'sound.dart';
 import 'updater.dart';
@@ -227,6 +229,62 @@ class CrashScreen extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Виджет подсказок управления с пиктограммами.
+///
+/// Показывает раскладку в зависимости от типа подключённого устройства:
+/// Xbox-контроллер — буквы в цветных кружках, PlayStation — символы,
+/// клавиатура — серые кнопки. На мобильных устройствах подсказки скрыты.
+class _ControlHintsWidget extends StatelessWidget {
+  const _ControlHintsWidget({required this.gamepadStatus});
+
+  final GamepadStatus gamepadStatus;
+
+  @override
+  Widget build(BuildContext context) {
+    final hints = hintsFor(
+      hasGamepad: gamepadStatus.connected,
+      vendorId: gamepadStatus.vendorId,
+    );
+
+    // На мобильных подсказки не показываем: там есть касание, ничего
+    // объяснять не нужно, а место под подписями занимает игровое поле.
+    if (!hints.visible) return const SizedBox.shrink();
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Wrap(
+          spacing: 16,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          children: hints.all.map((hint) => _buildHint(hint)).toList(),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildHint(ControlHint hint) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (hint.icon != null)
+          SizedBox(
+            width: hint.wide ? 48 : 32,
+            height: 32,
+            child: CustomPaint(
+              painter: ControlIconPainter(hint.icon!, wide: hint.wide),
+            ),
+          ),
+        if (hint.icon != null) const SizedBox(width: 6),
+        Text(
+          hint.label,
+          style: const TextStyle(fontSize: 12, color: Colors.white38),
+        ),
+      ],
     );
   }
 }
@@ -968,12 +1026,7 @@ class _HomePageState extends State<HomePage> {
                       ),
                     ),
                     const SizedBox(height: 10),
-                    const Text(
-                      'Клавиатура: стрелки — выбор клетки, Enter/Space — ход, R — заново, M — звук.\n'
-                      'Геймпад: крестовина или стик — выбор, X/квадрат — ход, Options — заново.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 12, color: Colors.white38),
-                    ),
+                    _ControlHintsWidget(gamepadStatus: _gamepadStatus),
                   ],
                 ),
               ),
