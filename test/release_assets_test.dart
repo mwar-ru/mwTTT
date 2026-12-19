@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mwttt/apk_downloader.dart';
 import 'package:mwttt/updater.dart';
 
 /// Выбор артефакта и его прямой ссылки в ответе GitHub API.

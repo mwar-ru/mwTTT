@@ -42,11 +42,10 @@ void main() {
       final assets = Directory(
         '${data.path}${Platform.pathSeparator}$kBundleAssetsDirName',
       ).createSync();
-      File(
+      final file = File(
         '${assets.path}${Platform.pathSeparator}AssetManifest.bin',
-      ).writeAsStringSync('y' * assetBytes);
+      )..writeAsStringSync('y' * assetBytes);
     }
-    return;
   }
 
   test('полный бандл проходит проверку', () {

@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mwttt/apk_downloader.dart';
-import 'package:mwttt/updater.dart';
 
 /// Проверка безопасности ссылки и прогресса скачивания.
 ///
@@ -98,7 +97,10 @@ void main() {
       var requests = 0;
       final client = _FakeClient((_) {
         requests++;
-        return http.Response('', 200);
+        return http.StreamedResponse(
+          Stream<List<int>>.value(<int>[]),
+          200,
+        );
       });
       final downloader = ApkDownloader(client: client);
 
@@ -115,7 +117,12 @@ void main() {
     });
 
     test('код ошибки сервера — неудача без файла', () async {
-      final client = _FakeClient((_) => http.Response('no', 403));
+      final client = _FakeClient(
+        (_) => http.StreamedResponse(
+          Stream<List<int>>.value(<int>[6, 5]),
+          403,
+        ),
+      );
       final downloader = ApkDownloader(client: client);
       final destination = '${temp.path}${Platform.pathSeparator}a.apk';
 
@@ -131,7 +138,9 @@ void main() {
     });
 
     test('пустой ответ — неудача', () async {
-      final client = _FakeClient((_) => http.Response('', 200));
+      final client = _FakeClient(
+        (_) => http.StreamedResponse(Stream<List<int>>.value(<int>[]), 200),
+      );
       final downloader = ApkDownloader(client: client);
 
       final path = await downloader.download(
@@ -150,16 +159,9 @@ void main() {
 class _FakeClient extends http.BaseClient {
   _FakeClient(this._handler);
 
-  final http.Response Function(http.Request request) _handler;
+  final http.StreamedResponse Function(http.BaseRequest request) _handler;
 
   @override
-  Future<http.StreamedResponse> send(http.Request request) async {
-    final response = _handler(request);
-    return http.StreamedResponse(
-      Stream<List<int>>.value(response.bodyBytes),
-      response.statusCode,
-      headers: response.headers,
-      request: request,
-    );
-  }
+  Future<http.StreamedResponse> send(http.BaseRequest request) async =>
+      _handler(request);
 }

@@ -130,17 +130,18 @@ class ApkDownloader {
     onProgress(const DownloadProgress(running: true));
     AppLog.stage('скачивание APK: $url -> $destination');
 
-    http.Client? request;
+    // Стриминг через send(), а не get(): у Response нет stream, а файл
+    // нужно писать по частям — держать весь APK в памяти нельзя.
+    final request = http.Request('GET', Uri.parse(url))
+      ..headers.addAll(const <String, String>{
+        // GitHub требует User-Agent и без него отдаёт 403.
+        'User-Agent': 'mwTTT-app',
+        'Accept': 'application/octet-stream',
+      });
+
+    http.StreamedResponse? response;
     try {
-      request = _client;
-      final response = await request.get(
-        Uri.parse(url),
-        headers: const <String, String>{
-          // GitHub требует User-Agent и без него отдаёт 403.
-          'User-Agent': 'mwTTT-app',
-          'Accept': 'application/octet-stream',
-        },
-      );
+      response = await _client.send(request);
 
       if (response.statusCode != 200) {
         AppLog.error('скачивание APK: код ${response.statusCode}');
@@ -191,12 +192,6 @@ class ApkDownloader {
       // это гарантированный отказ установки.
       _deleteQuietly(destination);
       return null;
-    } finally {
-      // Свой клиент закрываем; внедрённый (тесты) — не закрываем,
-      // иначе тест не сможет использовать его повторно.
-      if (request != null && !identical(request, _client)) {
-        request.close();
-      }
     }
   }
 

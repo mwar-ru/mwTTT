@@ -192,7 +192,7 @@ class PluginGamepadSource implements GamepadSource {
           // кнопок и первые отклонения оси.
           if (event.type == gp.KeyType.button && event.value > 0.0) {
             AppLog.trace('gamepad: raw button ${event.key} = ${event.value}');
-          } else if (event.type == gp.KeyType.axis && _emptyStreak == 0) {
+          } else if (event.type == gp.KeyType.analog && _emptyStreak == 0) {
             AppLog.trace('gamepad: raw axis ${event.key} = ${event.value}');
           }
         },

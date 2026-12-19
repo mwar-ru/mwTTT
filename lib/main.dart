@@ -272,8 +272,10 @@ class TicTacToeApp extends StatelessWidget {
         ),
         home: CrashScreen(
           title: 'Бандл распакован неполно',
-          error: check.describe(),
-          stack:
+          // StackTrace сюда не передать: подсказка уходит в error, а путь
+          // к логу и каталогу дописываем в текст ошибки.
+          error:
+              '${check.describe()}\n\n'
               'Перепакуйте архив в чистую папку и запускайте оттуда.\n'
               'Файлы рядом с EXE: ${AppLog.executableDirectory ?? 'не определён'}\n'
               'Лог: ${AppLog.path ?? 'не создан'}',
@@ -443,7 +445,7 @@ class _HomePageState extends State<HomePage> {
       }
       _appLifecycle = AppLifecycleListener(
         onResume: _onAppResumed,
-        onStateChanged: _onAppStateChanged,
+        onStateChange: _onAppStateChanged,
       );
       WidgetsBinding.instance.addObserver(_appLifecycle!);
       AppLog.stage('запуск проверки обновлений');
