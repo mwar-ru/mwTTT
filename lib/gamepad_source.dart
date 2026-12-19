@@ -67,6 +67,19 @@ class PluginGamepadSource implements GamepadSource {
   /// Сколько раз подряд `list()` вернул пустой список.
   int _emptyStreak = 0;
 
+  /// Сколько раз вызывался [prime] — для лога диагностики.
+  int _primeCalls = 0;
+
+  /// Контроллеры из последнего [prime]: диспоуним перед новым опросом,
+  /// иначе каждый polling каждые 2 с создаёт новую подписку и течёт память.
+  List<gp.GamepadController> _knownPads = <gp.GamepadController>[];
+
+  /// Счётчик сырых событий: по heartbeat-логам видно, жив ли поток вообще.
+  int _rawEventCount = 0;
+
+  /// Счётчик нормализованных событий: видно, доходит ли поток до UI.
+  int _normalizedEventCount = 0;
+
   /// Подписка на сырые события — для диагностики «события не доходят».
   StreamSubscription<gp.GamepadEvent>? _rawSub;
 
@@ -103,24 +116,43 @@ class PluginGamepadSource implements GamepadSource {
   @override
   Future<void> prime({bool focused = true}) async {
     _focused = focused;
+    _primeCalls++;
     try {
+      AppLog.trace('gamepad: prime() #$_primeCalls, фокус окна: $_focused');
       final pads = await gp.Gamepads.list();
+      AppLog.trace('gamepad: list() вернул ${pads.length} контроллер(ов)');
+      for (final pad in pads) {
+        AppLog.trace(
+          'gamepad:   -> "${pad.name}" id=${pad.id} '
+          'vendor=${pad.vendorId} product=${pad.productId}',
+        );
+      }
+
+      // Диспоуним контроллеры прошлого опроса: GamepadController при
+      // создании автоматически подписывается на события, а list() мы
+      // вызываем каждые 2 с — без dispose это утечка и лишние подписки.
+      for (final old in _knownPads) {
+        try {
+          await old.dispose();
+        } catch (_) {}
+      }
+      _knownPads = pads;
+
       if (pads.isEmpty) {
         _emptyStreak++;
-        // Пустой список на Windows без фокуса — норма, а не ошибка.
-        // Логируем подробно только первые ответы и затем редко: иначе
-        // лог забивается строками каждые 2 секунды и реальные события
-        // в нём не найти.
-        if (_emptyStreak <= 3 || _emptyStreak % 15 == 0) {
+        // Пустой список сам по себе не ошибка, но при фокусе окна это
+        // сигнал: устройство должно быть видно. Логируем редко, чтобы не
+        // забивать файл, но при фокусе — всегда подробно.
+        if (focused || _emptyStreak <= 3 || _emptyStreak % 15 == 0) {
           AppLog.trace(
-            'gamepad: list() пуст (подряд $_emptyStreak, '
+            'gamepad: list() ПУСТ (подряд $_emptyStreak, '
             'фокус окна: $_focused)',
           );
         }
         _publish(
           GamepadStatus(
             note: focused
-                ? 'list() не нашёл устройств'
+                ? 'list() не нашёл устройств (плагин их не видит)'
                 : 'окно не в фокусе — устройства не видны',
           ),
         );
@@ -129,13 +161,13 @@ class PluginGamepadSource implements GamepadSource {
 
       _emptyStreak = 0;
       final name = pads.first.name;
-      AppLog.stage('gamepad: list() нашёл ${pads.length} -> $name');
+      AppLog.stage('gamepad: list() НАШЁЛ ${pads.length} -> "$name"');
       _publish(GamepadStatus(connected: true, name: name));
-    } catch (error) {
+    } catch (error, stack) {
       // Платформы без реализации или сбой плагина — не фатально,
       // но причину показываем и логируем, иначе «геймпад не работает»
       // остаётся необъяснимым.
-      AppLog.error('gamepad: list() упал', error);
+      AppLog.error('gamepad: list() упал', error, stack);
       _publish(GamepadStatus(note: 'плагин недоступен: $error'));
     }
   }
@@ -155,6 +187,7 @@ class PluginGamepadSource implements GamepadSource {
     if (_bound) return;
     _bound = true;
     try {
+      AppLog.stage('gamepad: подписка на Gamepads.connectionEvents');
       gp.Gamepads.connectionEvents.listen(
         (event) {
           AppLog.stage(
@@ -169,6 +202,16 @@ class PluginGamepadSource implements GamepadSource {
           );
         },
         onError: (error) => AppLog.error('gamepad: ошибка connectionEvents', error),
+      );
+      // onConnected/onDisconnected — отдельные потоки: на Windows могут
+      // срабатывать, даже если connectionEvents молчит.
+      gp.Gamepads.onConnected.listen(
+        (event) => AppLog.stage('gamepad: onConnected ${event.name}'),
+        onError: (error) => AppLog.error('gamepad: ошибка onConnected', error),
+      );
+      gp.Gamepads.onDisconnected.listen(
+        (event) => AppLog.stage('gamepad: onDisconnected ${event.name}'),
+        onError: (error) => AppLog.error('gamepad: ошибка onDisconnected', error),
       );
     } catch (error) {
       // На платформах без реализации событий подключения нет.
@@ -185,15 +228,26 @@ class PluginGamepadSource implements GamepadSource {
   void _bindRawEvents() {
     if (_rawSub != null) return;
     try {
+      AppLog.stage('gamepad: подписка на Gamepads.events (сырые)');
+      AppLog.stage('gamepad: normalizer = ${gp.Gamepads.normalizer}');
       _rawSub = gp.Gamepads.events.listen(
         (event) {
-          // Кнопок на контроллере немного, а вот оси при удержании стика
-          // идут тысячами в секунду — логируем только не-нулевые значения
-          // кнопок и первые отклонения оси.
+          _rawEventCount++;
+          // ПЕРВОЕ событие любого типа — главный сигнал, что поток жив.
+          // Дальше только не-нулевые кнопки: оси при удержании стика идут
+          // тысячами в секунду и забиют файл.
+          if (_rawEventCount == 1) {
+            AppLog.trace(
+              'gamepad: ПЕРВОЕ сырое событие: ${event.type.name} '
+              '${event.key} = ${event.value}',
+            );
+          } else if (_rawEventCount % 200 == 0) {
+            AppLog.trace(
+              'gamepad: сырых событий $_rawEventCount (поток жив)',
+            );
+          }
           if (event.type == gp.KeyType.button && event.value > 0.0) {
             AppLog.trace('gamepad: raw button ${event.key} = ${event.value}');
-          } else if (event.type == gp.KeyType.analog && _emptyStreak == 0) {
-            AppLog.trace('gamepad: raw axis ${event.key} = ${event.value}');
           }
         },
         onError: (error) => AppLog.error('gamepad: ошибка events', error),
@@ -214,11 +268,21 @@ class PluginGamepadSource implements GamepadSource {
   }
 
   /// Нормализовное событие плагина -> нейтральный [GamepadInputKind].
-  static GamepadInputKind _normalize(gp.NormalizedGamepadEvent event) {
+  GamepadInputKind _normalize(gp.NormalizedGamepadEvent event) {
+    _normalizedEventCount++;
     final button = event.button?.name;
-    // События кнопок редки (реальные нажатия) — логируем их, чтобы по файлу
-    // было видно, доходят ли события от контроллера вообще. Оси не логируем:
-    // при удержании стика это тысячи событий в секунду.
+    // ПЕРВОЕ нормализованное событие — главный сигнал, что поток доходит
+    // до UI. Дальше только кнопки; оси при удержании стика — тысячи в секунду.
+    if (_normalizedEventCount == 1) {
+      AppLog.trace(
+        'gamepad: ПЕРВОЕ нормализованное событие: '
+        '${event.button?.name ?? event.axis?.name} = ${event.value}',
+      );
+    } else if (_normalizedEventCount % 200 == 0) {
+      AppLog.trace(
+        'gamepad: нормализованных событий $_normalizedEventCount (поток жив)',
+      );
+    }
     if (button != null) {
       AppLog.trace('gamepad: кнопка $button = ${event.value}');
     }
@@ -238,6 +302,12 @@ class PluginGamepadSource implements GamepadSource {
     _rawSub = null;
     _inputs = null;
     _bound = false;
+    for (final pad in _knownPads) {
+      try {
+        pad.dispose();
+      } catch (_) {}
+    }
+    _knownPads = <gp.GamepadController>[];
     _statusController?.close();
     _statusController = null;
   }
