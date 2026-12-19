@@ -10,6 +10,9 @@ import 'package:flutter/services.dart';
 import 'game.dart';
 import 'gamepad.dart';
 import 'gamepad_source.dart';
+import 'apk_downloader.dart';
+import 'apk_installer.dart';
+import 'bundle_check.dart';
 import 'logger.dart';
 import 'sound.dart';
 import 'updater.dart';
@@ -24,11 +27,33 @@ const Color kMarkOColor = Color(0xFFFFB300);
 /// Акцент плашки обновления.
 const Color kUpdateAccent = Color(0xFF4DD0E1);
 
+/// Проверка бандла рядом с EXE, выполненная до запуска UI.
+///
+/// null — расхождений нет или платформа не десктопная.
+BundleCheck? _bundleCheck;
+
 void main() {
   // Лог открываем ПЕРВЫМ делом: если окно пустое, единственная зацепка —
   // записи в файле рядом с EXE. До runApp и на каждом этапе пишем сюда же.
   AppLog.init();
   AppLog.stage('main() начат, версия $kAppVersion');
+
+  // Кейс «пустое окно без падения»: новый бандл распаковывали в папку, где
+  // уже лежала прошлая версия, часть файлов не перезаписалась. Проверка
+  // близости EXE к ожидаемой структуре пишет расхождения в лог и позволяет
+  // показать экран с причиной вместо пустого окна.
+  if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    _bundleCheck = checkBundle(AppLog.executableDirectory);
+    for (final line in _bundleCheck!.report) {
+      AppLog.stage(line);
+    }
+    for (final problem in _bundleCheck!.problems) {
+      AppLog.warn('проверка бандла: $problem');
+    }
+    if (_bundleCheck!.fatal) {
+      AppLog.error('бандл неполный — интерфейс будет пустым');
+    }
+  }
 
   WidgetsFlutterBinding.ensureInitialized();
   AppLog.stage('WidgetsFlutterBinding инициализирован');
@@ -54,7 +79,7 @@ void main() {
 
   try {
     AppLog.stage('runApp() вызывается');
-    runApp(const TicTacToeApp());
+    runApp(TicTacToeApp(bundleCheck: _bundleCheck));
     AppLog.stage('runApp() вернулся');
   } catch (error, stack) {
     AppLog.error('исключение в runApp', error, stack);
@@ -211,6 +236,7 @@ class TicTacToeApp extends StatelessWidget {
     this.soundPlayer,
     this.gamepadSource,
     this.updateChecker,
+    this.bundleCheck,
   });
 
   /// Плеер звуков; по умолчанию — audioplayers.
@@ -224,8 +250,37 @@ class TicTacToeApp extends StatelessWidget {
   /// Проверка обновлений; по умолчанию — GitHub Releases (только Windows).
   final UpdateChecker? updateChecker;
 
+  /// Результат проверки бандла рядом с EXE; при fatal — экран с причиной.
+  final BundleCheck? bundleCheck;
+
   @override
   Widget build(BuildContext context) {
+    final check = bundleCheck;
+    // Пустое окно — худший сценарий: непонятно, что случилось. Если файлы
+    // рядом с EXE не на месте, показываем причину и путь к логу.
+    if (check != null && check.fatal) {
+      return MaterialApp(
+        title: 'Крестики-нолики',
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(
+          brightness: Brightness.dark,
+          colorScheme: ColorScheme.fromSeed(
+            seedColor: const Color(0xFF26C6DA),
+            brightness: Brightness.dark,
+          ),
+          useMaterial3: true,
+        ),
+        home: CrashScreen(
+          title: 'Бандл распакован неполно',
+          error: check.describe(),
+          stack:
+              'Перепакуйте архив в чистую папку и запускайте оттуда.\n'
+              'Файлы рядом с EXE: ${AppLog.executableDirectory ?? 'не определён'}\n'
+              'Лог: ${AppLog.path ?? 'не создан'}',
+        ),
+      );
+    }
+
     return MaterialApp(
       title: 'Крестики-нолики',
       debugShowCheckedModeBanner: false,
@@ -318,6 +373,9 @@ class _HomePageState extends State<HomePage> {
   /// Состояние контроллера для диагностики в интерфейсе.
   GamepadStatus _gamepadStatus = const GamepadStatus();
 
+  /// Первый build уже записан в лог.
+  bool _buildLogged = false;
+
   /// Найденный релиз новее текущего; null — обновлений нет.
   ReleaseInfo? _update;
 
@@ -330,6 +388,12 @@ class _HomePageState extends State<HomePage> {
   /// Почему обновления не предлагаются: нет сети, лимит API, версия
   /// актуальна. Нужен, чтобы «плашки нет» не выглядело поломкой.
   String? _updateNote;
+
+  /// Прогресс скачивания артефакта обновления.
+  DownloadProgress _download = const DownloadProgress();
+
+  /// Скачанный файл готов к установке (Android).
+  String? _downloadedPath;
 
   /// Источник проверок: внедрённый (тесты) или GitHub по умолчанию.
   UpdateChecker get _checker => widget.updateChecker ?? GithubUpdateChecker();
@@ -377,7 +441,10 @@ class _HomePageState extends State<HomePage> {
       if (gamepad is PluginGamepadSource) {
         gamepad.startPolling();
       }
-      _appLifecycle = AppLifecycleListener(onResume: _onAppResumed);
+      _appLifecycle = AppLifecycleListener(
+        onResume: _onAppResumed,
+        onStateChanged: _onAppStateChanged,
+      );
       WidgetsBinding.instance.addObserver(_appLifecycle!);
       AppLog.stage('запуск проверки обновлений');
       unawaited(_checkForUpdate());
@@ -418,6 +485,90 @@ class _HomePageState extends State<HomePage> {
         (_, true) => null,
       };
     });
+
+    AppLog.stage(
+      'проверка обновлений: релиз=${release?.tagName ?? 'нет'} '
+      'текущая=$kAppVersion доступно=$available '
+      'артефакт=${release?.assetUrl ?? 'нет'}',
+    );
+  }
+
+  /// Скачать артефакт обновления в файл.
+  ///
+  /// До этой версии кнопка «Скачать» открывала браузер: файл искал
+  /// пользователь. Теперь скачивание делает приложение — с прогрессом,
+  /// проверкой ссылки и отменой.
+  Future<void> _startDownload() async {
+    final release = _update;
+    final url = release?.assetUrl;
+    if (url == null || _download.running) {
+      AppLog.warn('скачивание APK: ссылка на артефакт отсутствует');
+      return;
+    }
+
+    final assetName = updateAssetForPlatform(defaultTargetPlatform) ?? 'update.bin';
+    // Каталог кэша приложения запрашиваем у нативного кода: на Android
+    // именно он покрывается FileProvider, а systemTemp — нет.
+    final cacheDir = await apkCacheDirectory();
+    if (cacheDir == null) {
+      AppLog.warn('скачивание APK: каталог для файла не определён');
+      if (mounted) {
+        setState(() {
+          _download = const DownloadProgress(
+            error: 'не удалось определить папку для файла',
+          );
+        });
+      }
+      return;
+    }
+    final destination = apkDownloadPath(cacheDir, assetName);
+    setState(() {
+      _download = const DownloadProgress(running: true);
+      _downloadedPath = null;
+    });
+
+    final downloader = ApkDownloader();
+    final path = await downloader.download(
+      url: url,
+      destination: destination,
+      onProgress: (progress) {
+        if (!mounted) return;
+        setState(() => _download = progress);
+      },
+    );
+    downloader.dispose();
+
+    if (!mounted) return;
+    setState(() {
+      _downloadedPath = path;
+      _download = path == null
+          ? _download
+          : DownloadProgress(path: path, received: _download.received);
+    });
+
+    // Android: сразу отдаём файл системному установщику пакетов — он сам
+    // попросит разрешение на установку из источника, если его не выдано.
+    if (path != null && installSupported) {
+      await _runInstall(path);
+    }
+  }
+
+  /// Отменить скачивание.
+  void _cancelDownload() {
+    AppLog.stage('пользователь отменил скачивание обновления');
+    setState(() => _download = const DownloadProgress());
+  }
+
+  /// Передать скачанный APK системному установщику.
+  Future<void> _runInstall(String path) async {
+    final result = await installApk(path);
+    if (!mounted) return;
+    setState(() {
+      _download = DownloadProgress(
+        error: result.ok ? null : result.message,
+        path: result.ok ? path : _downloadedPath,
+      );
+    });
   }
 
   /// Строка статуса проверки обновлений для интерфейса.
@@ -428,10 +579,23 @@ class _HomePageState extends State<HomePage> {
   AppLifecycleListener? _appLifecycle;
 
   /// Окно получило фокус: перепрашиваем список контроллеров.
+  ///
+  /// На Windows Windows.Gaming.Input отдаёт устройства и события только
+  /// при фокусе окна, поэтому без активации окна list() пуст всегда.
   void _onAppResumed() {
     final gamepad = _gamepad;
     if (gamepad is PluginGamepadSource) {
-      unawaited(gamepad.prime());
+      gamepad.setFocused(true);
+      unawaited(gamepad.prime(focused: true));
+    }
+  }
+
+  /// Смена фокуса окна: сообщаем источнику геймпада.
+  void _onAppStateChanged(AppLifecycleState state) {
+    final focused = state == AppLifecycleState.resumed;
+    final gamepad = _gamepad;
+    if (gamepad is PluginGamepadSource) {
+      gamepad.setFocused(focused);
     }
   }
 
@@ -448,8 +612,6 @@ class _HomePageState extends State<HomePage> {
     }
     super.dispose();
   }
-
-  /// Обработка события геймпада.
   ///
   /// Крестовина и кнопки срабатывают по нажатию; стик — однократно, а затем
   /// повторяется через [kStickRepeatIntervalMs] после [kStickRepeatInitialDelayMs]
@@ -605,7 +767,12 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    AppLog.stage('HomePage.build вызван');
+    // Каждый build пишется только один раз: раньше лог заполнялся
+    // одинаковыми строками и реальные события в нём не находились.
+    if (!_buildLogged) {
+      _buildLogged = true;
+      AppLog.stage('HomePage.build вызван');
+    }
     final line = _game.winningLine;
 
     return Focus(
@@ -676,6 +843,11 @@ class _HomePageState extends State<HomePage> {
                       _UpdateBanner(
                         release: _update!,
                         onDismiss: _dismissUpdate,
+                        download: _startDownload,
+                        cancel: _cancelDownload,
+                        install: _runInstall,
+                        progress: _download,
+                        downloadedPath: _downloadedPath,
                       ),
                       const SizedBox(height: 6),
                     ],
@@ -734,24 +906,56 @@ class _HomePageState extends State<HomePage> {
   }
 }
 
-/// Плашка «вышло обновление» со ссылкой на страницу релиза.
+/// Плашка «вышло обновление» со скачиванием артефакта.
 ///
-/// Ссылка открывается в браузере через url_launcher; автоматической установки
-/// нет — без MSI-установщика и Play Store честнее открыть страницу релиза,
-/// чем молча менять файлы.
-class _UpdateBanner extends StatelessWidget {
-  const _UpdateBanner({required this.release, required this.onDismiss});
+/// До этой версии кнопка открывала страницу релиза в браузере, и файл
+/// искал пользователь. Теперь приложение само скачивает артефакт текущей
+/// платформы (кнопка с прогрессом), а на Android сразу отдаёт его
+/// системному установщику пакетов.
+///
+/// Тихой установки нет и не может быть: Android требует, чтобы человек
+/// разрешил установку из источника и подтвердил её в системном диалоге.
+class _UpdateBanner extends StatefulWidget {
+  const _UpdateBanner({
+    required this.release,
+    required this.onDismiss,
+    required this.download,
+    required this.cancel,
+    required this.install,
+    required this.progress,
+    required this.downloadedPath,
+  });
 
   final ReleaseInfo release;
   final VoidCallback onDismiss;
+  final VoidCallback download;
+  final VoidCallback cancel;
+  final void Function(String path) install;
+  final DownloadProgress progress;
+  final String? downloadedPath;
 
   /// Имя артефакта для текущей платформы (подсказка, что качать).
   String? get asset => updateAssetForPlatform(defaultTargetPlatform);
 
   @override
+  State<_UpdateBanner> createState() => _UpdateBannerState();
+}
+
+class _UpdateBannerState extends State<_UpdateBanner> {
+  /// Инструкция для Android: без неё «разрешите установку» выглядит
+  /// необъяснимым системным экраном.
+  static const String _androidHint =
+      'Откроется системный установщик. Если он попросит разрешение — '
+      'включите «Разрешить из этого источника» и подтвердите установку.';
+
+  @override
   Widget build(BuildContext context) {
     // Геттер не промоутится в non-null: нужен локальный снимок значения.
-    final assetName = asset;
+    final assetName = widget.asset;
+    final progress = widget.progress;
+    final running = progress.running;
+    final path = widget.downloadedPath;
+    final canDownload = widget.release.assetUrl != null && !running;
 
     return Material(
       key: const Key('update-banner'),
@@ -759,40 +963,98 @@ class _UpdateBanner extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            const Icon(Icons.system_update_alt, size: 20, color: kUpdateAccent),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
-                  Text(
-                    'Вышло обновление ${release.tagName}',
-                    style: const TextStyle(fontSize: 13),
+            Row(
+              children: <Widget>[
+                const Icon(
+                  Icons.system_update_alt,
+                  size: 20,
+                  color: kUpdateAccent,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Text(
+                        'Вышло обновление ${widget.release.tagName}',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                      // На какой платформе какой файл — чтобы не гадать.
+                      if (assetName != null) ...<Widget>[
+                        Text(
+                          assetName,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.white54,
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
-                  // На какой платформе какой файл — чтобы не гадать.
-                  if (assetName != null) ...<Widget>[
-                    Text(
-                      assetName,
-                      style: const TextStyle(fontSize: 11, color: Colors.white54),
-                    ),
-                  ],
-                ],
+                ),
+                if (running)
+                  TextButton(
+                    key: const Key('update-cancel'),
+                    onPressed: widget.cancel,
+                    child: const Text('Отмена'),
+                  )
+                else if (path != null && installSupported)
+                  TextButton(
+                    key: const Key('update-install'),
+                    onPressed: () => widget.install(path),
+                    child: const Text('Установить'),
+                  )
+                else
+                  TextButton(
+                    key: const Key('update-download'),
+                    // Без прямой ссылки на артефакт качать нечего —
+                    // остаётся открыть страницу релиза.
+                    onPressed: canDownload
+                        ? widget.download
+                        : () => openReleaseUrl(widget.release.url),
+                    child: Text(canDownload ? 'Скачать' : 'Открыть'),
+                  ),
+                IconButton(
+                  key: const Key('update-dismiss'),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: widget.onDismiss,
+                  icon: const Icon(Icons.close, size: 16),
+                  tooltip: 'Скрыть',
+                ),
+              ],
+            ),
+            // Прогресс: виден и во время скачивания, и после него.
+            if (running || progress.error != null || path != null) ...<Widget>[
+              const SizedBox(height: 4),
+              if (running)
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    key: const Key('update-progress'),
+                    value: progress.fraction,
+                    minHeight: 4,
+                  ),
+                ),
+              const SizedBox(height: 4),
+              Text(
+                progress.error ?? progress.describe(),
+                style: TextStyle(
+                  fontSize: 11,
+                  color: progress.error == null
+                      ? Colors.white54
+                      : const Color(0xFFFF8A80),
+                ),
               ),
-            ),
-            TextButton(
-              key: const Key('update-open'),
-              onPressed: () => openReleaseUrl(release.url),
-              child: const Text('Скачать'),
-            ),
-            IconButton(
-              key: const Key('update-dismiss'),
-              visualDensity: VisualDensity.compact,
-              onPressed: onDismiss,
-              icon: const Icon(Icons.close, size: 16),
-              tooltip: 'Скрыть',
-            ),
+              if (path != null && installSupported)
+                const Text(
+                  _androidHint,
+                  style: TextStyle(fontSize: 11, color: Colors.white38),
+                ),
+            ],
           ],
         ),
       ),

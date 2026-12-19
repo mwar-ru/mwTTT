@@ -16,6 +16,8 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart' as ul;
 
+import 'apk_downloader.dart' show isSafeDownloadUrl;
+
 /// Репозиторий проекта: из него берутся релизы.
 const String kRepoOwner = 'mwar-ru';
 const String kRepoName = 'mwTTT';
@@ -24,7 +26,7 @@ const String kRepoName = 'mwTTT';
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.6.4';
+const String kAppVersion = '0.6.5';
 
 /// API-адрес последнего релиза репозитория.
 final Uri kLatestReleaseUri = Uri.parse(
@@ -59,6 +61,8 @@ class ReleaseInfo {
     required this.tagName,
     required this.url,
     this.version,
+    this.assetUrl,
+    this.assetSize,
   });
 
   /// Тег релиза, например 'v0.5.0'.
@@ -69,6 +73,40 @@ class ReleaseInfo {
 
   /// Версия без префикса 'v'.
   final String? version;
+
+  /// Прямая ссылка на артефакт для текущей платформы (null, если не найден).
+  final String? assetUrl;
+
+  /// Размер артефакта в байтах (null, если неизвестен).
+  final int? assetSize;
+}
+
+/// Ссылка на артефакт релиза по имени файла.
+///
+/// GitHub отдаёт в ответе API массив assets, у каждого есть
+/// browser_download_url — именно он ведёт на файл. Ищем по имени, а не
+/// берём первый попавшийся: порядок массива по спецификации не гарантирован.
+String? assetUrlByName(List<dynamic>? assets, String name) {
+  if (assets == null) return null;
+  for (final asset in assets) {
+    if (asset is! Map) continue;
+    if (asset['name'] != name) continue;
+    final url = asset['browser_download_url'];
+    if (url is String && url.isNotEmpty) return url;
+  }
+  return null;
+}
+
+/// Размер артефакта релиза по имени файла (байты) или null.
+int? assetSizeByName(List<dynamic>? assets, String name) {
+  if (assets == null) return null;
+  for (final asset in assets) {
+    if (asset is! Map) continue;
+    if (asset['name'] != name) continue;
+    final size = asset['size'];
+    return size is int ? size : null;
+  }
+  return null;
 }
 
 /// Версия из тега релиза: 'v0.5.0' -> '0.5.0'.
@@ -188,10 +226,13 @@ abstract class UpdateChecker {
 
 /// [UpdateChecker] поверх GitHub Releases API.
 class GithubUpdateChecker implements UpdateChecker {
-  GithubUpdateChecker({http.Client? client})
+  GithubUpdateChecker({http.Client? client, this.platform})
     : _client = client ?? http.Client();
 
   final http.Client _client;
+
+  /// Платформа для выбора артефакта; по умолчанию — текущая.
+  final TargetPlatform? platform;
 
   @override
   Future<ReleaseInfo?> check() async {
@@ -212,7 +253,13 @@ class GithubUpdateChecker implements UpdateChecker {
 
     if (response.statusCode != 200) return null;
 
-    final decoded = jsonDecode(response.body);
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } catch (_) {
+      // Ответ не JSON (прокси, страница ошибки) — обновлений не предлагаём.
+      return null;
+    }
     if (decoded is! Map) return null;
 
     final tag = decoded['tag_name'];
@@ -223,10 +270,22 @@ class GithubUpdateChecker implements UpdateChecker {
     // Ссылку из ответа API всё равно проверяем перед показом.
     if (!isSafeReleaseUrl(url)) return null;
 
+    // Прямая ссылка на артефакт для текущей платформы: без неё «Скачать»
+    // открывало браузер, а не само приложение.
+    final assets = decoded['assets'] as List<dynamic>?;
+    final assetName = updateAssetForPlatform(platform ?? defaultTargetPlatform);
+    var assetUrl = assetName == null ? null : assetUrlByName(assets, assetName);
+    // Ссылка на файл уходит в HTTP-запрос: чужой https не принимаем.
+    if (assetUrl != null && !isSafeDownloadUrl(assetUrl)) {
+      assetUrl = null;
+    }
+
     return ReleaseInfo(
       tagName: tag,
       url: url,
       version: versionFromTag(tag),
+      assetUrl: assetUrl,
+      assetSize: assetName == null ? null : assetSizeByName(assets, assetName),
     );
   }
 }

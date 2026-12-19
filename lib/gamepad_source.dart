@@ -25,24 +25,28 @@ abstract class GamepadSource {
   ///
   /// Плагин сообщает об устройствах, подключённых ПОСЛЕ старта приложения;
   /// те, что были включены раньше, нужно получить методом list.
-  Future<void> prime();
+  ///
+  /// [focused] — есть ли у окна приложения фокус. На Windows
+  /// Windows.Gaming.Input отдаёт устройства и события только при фокусе,
+  /// поэтому без него список закономерно пуст.
+  Future<void> prime({bool focused = true});
 
   void dispose();
 }
 
 /// [GamepadSource] поверх пакета gamepads (Windows/Linux/Android и др.).
 ///
-/// Почему нужен опрос, а не только однократный prime():
+/// Что известно из документации пакета и подтверждено логом:
 ///
-/// 1. Плагин сообщает об устройствах, подключённых после старта,
-///    а те, что были включены раньше, видны только через list().
-/// 2. На Windows источник — Windows.Gaming.Input, который отдаёт
-///    устройства лишь когда окно приложения в фокусе. Одного prime()
-///    при старте не хватает: если стартовать с неактивным окном, список
-///    приходит пустым и контроллер «не подхватывается» до перезапуска.
+/// 1. `Gamepads.list()` сообщает об устройствах, подключённых ДО старта;
+///    подключённые позже приходят через `onConnected`.
+/// 2. На Windows источником служит Windows.Gaming.Input, который отдаёт
+///    устройства и события **только пока окно приложения в фокусе**.
+/// 3. `normalizedEvents` — ленивый поток: нормализация работает лишь пока
+///    есть активный подписчик. Подписываться нужно один раз и держать.
 ///
-/// Поэтому контроллеры перепрашиваются периодически ([startPolling]) и
-/// при возврате окна в фокус (вызывается из UI).
+/// Отсюда два требования к реализации: перепрашивать список (в том числе
+/// при возврате окна в фокус) и не считать пустой `list()` ошибкой.
 class PluginGamepadSource implements GamepadSource {
   PluginGamepadSource({this.pollInterval = const Duration(seconds: 2)});
 
@@ -54,8 +58,17 @@ class PluginGamepadSource implements GamepadSource {
   Timer? _pollTimer;
   bool _bound = false;
 
+  /// Есть ли у окна фокус: на Windows от него зависит всё остальное.
+  bool _focused = true;
+
   /// Последнее опубликованное состояние: не спамим UI одинаковыми значениями.
   GamepadStatus _last = const GamepadStatus();
+
+  /// Сколько раз подряд `list()` вернул пустой список.
+  int _emptyStreak = 0;
+
+  /// Подписка на сырые события — для диагностики «события не доходят».
+  StreamSubscription<gp.GamepadEvent>? _rawSub;
 
   StreamController<GamepadStatus> get _status =>
       _statusController ??= StreamController<GamepadStatus>.broadcast();
@@ -67,23 +80,54 @@ class PluginGamepadSource implements GamepadSource {
   @override
   Stream<GamepadStatus> get status {
     _bindConnectionEvents();
+    _bindRawEvents();
     return _status.stream;
   }
 
+  /// Сообщить источнику о состоянии фокуса окна.
+  ///
+  /// На Windows это единственный способ понять, можно ли вообще ждать
+  /// устройств: без фокуса `list()` пуст, а кнопки читаются отпущенными.
+  void setFocused(bool focused) {
+    if (_focused == focused) return;
+    _focused = focused;
+    AppLog.stage('gamepad: фокус окна = $focused');
+    if (focused) {
+      // Сбрасываем счётчик пустых ответов и сразу перепрашиваем: окно
+      // стало активным, устройства должны появиться.
+      _emptyStreak = 0;
+      unawaited(prime());
+    }
+  }
+
   @override
-  Future<void> prime() async {
+  Future<void> prime({bool focused = true}) async {
+    _focused = focused;
     try {
       final pads = await gp.Gamepads.list();
       if (pads.isEmpty) {
-        // На Windows list() пуст, если окно не в фокусе: следующий опрос
-        // подхватит контроллер. Логируем, чтобы по файлу было видно, дошёл
-        // ли запрос до плагина и что он ответил, а не гадать по статусу UI.
-        AppLog.trace('gamepad: list() пуст — устройств нет (окно не в фокусе?)');
-        // Пустой список — не ошибка, но в UI полезно видеть, что запрос
-        // ушёл и устройств не нашли (а не что подписка вообще не работает).
-        _publish(const GamepadStatus(note: 'list() не нашёл устройств'));
+        _emptyStreak++;
+        // Пустой список на Windows без фокуса — норма, а не ошибка.
+        // Логируем подробно только первые ответы и затем редко: иначе
+        // лог забивается строками каждые 2 секунды и реальные события
+        // в нём не найти.
+        if (_emptyStreak <= 3 || _emptyStreak % 15 == 0) {
+          AppLog.trace(
+            'gamepad: list() пуст (подряд $_emptyStreak, '
+            'фокус окна: $_focused)',
+          );
+        }
+        _publish(
+          GamepadStatus(
+            note: focused
+                ? 'list() не нашёл устройств'
+                : 'окно не в фокусе — устройства не видны',
+          ),
+        );
         return;
       }
+
+      _emptyStreak = 0;
       final name = pads.first.name;
       AppLog.stage('gamepad: list() нашёл ${pads.length} -> $name');
       _publish(GamepadStatus(connected: true, name: name));
@@ -103,7 +147,7 @@ class PluginGamepadSource implements GamepadSource {
   void startPolling() {
     if (_pollTimer != null) return;
     AppLog.stage('gamepad: запущен опрос списка каждые $pollInterval');
-    _pollTimer = Timer.periodic(pollInterval, (_) => prime());
+    _pollTimer = Timer.periodic(pollInterval, (_) => prime(focused: _focused));
   }
 
   /// События подключения плагина -> единый поток статуса.
@@ -112,17 +156,50 @@ class PluginGamepadSource implements GamepadSource {
     _bound = true;
     try {
       gp.Gamepads.connectionEvents.listen(
-        (event) => _publish(
-          GamepadStatus(
-            connected:
-                event.type == gp.GamepadConnectionEventType.connected,
-            name: event.name,
-          ),
-        ),
-        onError: (_) {},
+        (event) {
+          AppLog.stage(
+            'gamepad: ${event.type.name} ${event.name} (${event.gamepadId})',
+          );
+          _publish(
+            GamepadStatus(
+              connected:
+                  event.type == gp.GamepadConnectionEventType.connected,
+              name: event.name,
+            ),
+          );
+        },
+        onError: (error) => AppLog.error('gamepad: ошибка connectionEvents', error),
       );
-    } catch (_) {
+    } catch (error) {
       // На платформах без реализации событий подключения нет.
+      AppLog.stage('gamepad: connectionEvents недоступны ($error)');
+    }
+  }
+
+  /// Сырые события плагина — только для лога.
+  ///
+  /// Нужны, чтобы отличить три разных случая «геймпад мёртвый»:
+  /// сырые события идут, но нормализатор их не узнал; сырых событий нет
+  /// вовсе (устройство не видит Windows); или события есть, но UI их
+  /// не применил.
+  void _bindRawEvents() {
+    if (_rawSub != null) return;
+    try {
+      _rawSub = gp.Gamepads.events.listen(
+        (event) {
+          // Кнопок на контроллере немного, а вот оси при удержании стика
+          // идут тысячами в секунду — логируем только не-нулевые значения
+          // кнопок и первые отклонения оси.
+          if (event.type == gp.KeyType.button && event.value > 0.0) {
+            AppLog.trace('gamepad: raw button ${event.key} = ${event.value}');
+          } else if (event.type == gp.KeyType.axis && _emptyStreak == 0) {
+            AppLog.trace('gamepad: raw axis ${event.key} = ${event.value}');
+          }
+        },
+        onError: (error) => AppLog.error('gamepad: ошибка events', error),
+      );
+    } catch (error) {
+      AppLog.stage('gamepad: сырые события недоступны ($error)');
     }
   }
 
@@ -157,6 +234,8 @@ class PluginGamepadSource implements GamepadSource {
   void dispose() {
     _pollTimer?.cancel();
     _pollTimer = null;
+    _rawSub?.cancel();
+    _rawSub = null;
     _inputs = null;
     _bound = false;
     _statusController?.close();
@@ -172,6 +251,12 @@ class FakeGamepadSource implements GamepadSource {
   final StreamController<GamepadStatus> _statusController =
       StreamController<GamepadStatus>.broadcast();
 
+  /// Фокус, переданный последнему вызову [prime].
+  bool lastFocused = true;
+
+  /// Сколько раз вызывался [prime].
+  int primeCalls = 0;
+
   /// Смоделировать нажатие (например, GamepadInputKind.confirm).
   void emit(GamepadInputKind kind) => _controller.add(kind);
 
@@ -185,7 +270,10 @@ class FakeGamepadSource implements GamepadSource {
   Stream<GamepadStatus> get status => _statusController.stream;
 
   @override
-  Future<void> prime() async {}
+  Future<void> prime({bool focused = true}) async {
+    lastFocused = focused;
+    primeCalls++;
+  }
 
   @override
   void dispose() {

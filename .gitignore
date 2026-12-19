@@ -30,9 +30,12 @@ key.properties
 # Файл с паролем keystore, который создаёт tools/create-keystore.ps1
 mwttt-keystore-password.txt
 
-# Распакованный Windows-бандл для чтения реального лога рядом с EXE
-mwttt-windows/
+# Распакованный Windows-бандл для чтения реального лога рядом с EXE.
+# Папку приходится переименовывать (mwttt-windows1, mwttt-windows-old ...),
+# поэтому правило покрывает любой суффикс, а не только точное имя.
+mwttt-windows*/
 mwttt-run.log
+crash.log
 
 # Local AI HTML demo preview
 .mwai_preview/

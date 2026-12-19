@@ -76,6 +76,11 @@ jobs:
       # Плагину gamepads нужно, чтобы Activity пробрасывала события устройств
       # и клавиши/мотив-события в плагин (см. Android Integration в README
       # пакета). Без этого геймпад на Android не даёт событий.
+      #
+      # Тот же Activity реализует MethodChannel mwttt/installer: отдаёт
+      # скачанный APK системному установщику пакетов через FileProvider.
+      # Канал свой, а не android_intent_plus: тот требует Android Gradle
+      # Plugin >= 8.13, а шаблон Flutter ставит более старый.
       - name: Wire gamepad input to FlutterActivity
         run: |
           main=android/app/src/main/kotlin/com/example/mwttt/MainActivity.kt
@@ -83,12 +88,16 @@ jobs:
           cat > "$main" <<'KOTLIN'
           package com.example.mwttt
 
+          import android.content.Intent
           import android.hardware.input.InputManager
           import android.os.Handler
           import android.view.KeyEvent
           import android.view.MotionEvent
+          import androidx.core.content.FileProvider
           import io.flutter.embedding.android.FlutterActivity
+          import io.flutter.plugin.common.MethodChannel
           import org.flame_engine.gamepads_android.GamepadsCompatibleActivity
+          import java.io.File
 
           class MainActivity : FlutterActivity(), GamepadsCompatibleActivity {
             private var keyListener: ((KeyEvent) -> Boolean)? = null
@@ -119,9 +128,104 @@ jobs:
             override fun registerMotionEventHandler(handler: (MotionEvent) -> Boolean) {
               motionListener = handler
             }
+
+            override fun configureFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
+              super.configureFlutterEngine(flutterEngine)
+              MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "mwttt/installer")
+                .setMethodCallHandler { call, result ->
+                  when (call.method) {
+                    "cacheDir" -> result.success(cacheDir.absolutePath)
+                    "installApk" -> {
+                      val path = call.argument<String>("path")
+                      val mime = call.argument<String>("mimeType")
+                        ?: "application/vnd.android.package-archive"
+                      result.success(installApk(path, mime))
+                    }
+                    else -> result.notImplemented()
+                  }
+                }
+            }
+
+            /// Открыть APK системным установщиком пакетов.
+            ///
+            /// content:// через FileProvider обязателен: file:// URI с
+            /// FILE_EXPOSION запрещён с Android 7 и установка падает.
+            private fun installApk(path: String?, mime: String): Boolean {
+              if (path == null) return false
+              val file = File(path)
+              if (!file.exists() || file.length() == 0L) return false
+              return try {
+                val uri = FileProvider.getUriForFile(
+                  this,
+                  "$packageName.fileprovider",
+                  file,
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                  setDataAndType(uri, mime)
+                  addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                startActivity(intent)
+                true
+              } catch (error: Exception) {
+                false
+              }
+            }
           }
           KOTLIN
           echo "MainActivity.kt written: $(wc -l < "$main") lines"
+
+      # FileProvider: без него content:// URI для APK не получить, а
+      # системный установщик пакетов file:// URI с Android 7 не принимает.
+      - name: Add FileProvider for APK install
+        run: |
+          res=android/app/src/main/res/xml
+          mkdir -p "$res"
+          cat > "$res/file_paths.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths>
+            <external-cache-path name="external_cache" path="." />
+            <cache-path name="cache" path="." />
+            <external-path name="external" path="." />
+            <external-files-path name="external_files" path="." />
+            <files-path name="files" path="." />
+          </paths>
+          XML
+
+          manifest=android/app/src/main/AndroidManifest.xml
+          python3 - "$manifest" <<'PY'
+          import re
+          import sys
+
+          path = sys.argv[1]
+          text = open(path, encoding="utf-8").read()
+
+          if "mwttt.fileprovider" in text:
+              print("FileProvider уже в манифесте")
+              sys.exit(0)
+
+          provider = """        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>"""
+
+          # Манифест Flutter-шаблона не содержит </application>? — содержит.
+          # Вставляем provider перед его закрытием.
+          if "</application>" not in text:
+              print("::error::в AndroidManifest.xml нет закрывающего тега application")
+              sys.exit(1)
+          text = text.replace("    </application>", provider + "\n    </application>", 1)
+
+          # QUERY_ALL_PACKAGES не нужен: ACTION_VIEW по content:// URI
+          # обрабатывает системный установщик, он виден всегда.
+          open(path, "w", encoding="utf-8").write(text)
+          print("FileProvider добавлен в манифест")
+          PY
 
       - name: Install dependencies
         run: flutter pub get
