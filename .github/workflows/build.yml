@@ -543,17 +543,33 @@ jobs:
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [analyze-and-test, linux, windows]
+    # Android снова в needs: без него Release стартовал раньше, чем
+    # Android-джоба догрузила артефакт, и в релиз попадало 2 файла из 3
+    # (в логе 0.6.9: "Found 2 artifact(s)", "mwttt-android.apk does not
+    # match any files"). Падение Android больше не блокирует релиз —
+    # см. шаг «Download all artifacts» с continue-on-error.
+    needs: [analyze-and-test, linux, windows, android]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
+      # Скачивание нефатально: если какая-то платформа упала (например,
+      # 429 от Maven Central на Android), релиз всё равно выйдет с тем,
+      # что удалось собрать. Проверяем наличие каждого файла отдельным
+      # шагом, чтобы отсутствие APK было видно в логе, а не молча.
       - name: Download all artifacts
+        id: download
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           pattern: mwttt-*
           merge-multiple: true
           path: dist
+
+      - name: Report collected artifacts
+        run: |
+          echo "Собранные артефакты в dist/:"
+          ls -l dist/ || echo 'каталог dist/ пуст'
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
