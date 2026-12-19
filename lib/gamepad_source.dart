@@ -83,6 +83,12 @@ class PluginGamepadSource implements GamepadSource {
   /// Диагностика плагина выполнена (один раз за запуск).
   bool _diagnosed = false;
 
+  /// Контроллеры уже найдены: после первого успешного list() не перепрашиваем
+  /// каждые 2 с — каждый новый GamepadController при создании подписывается на
+  /// нативные события, и старые подписки конфликтуют, убивая поток событий.
+  /// Полагаемся на onConnected/onDisconnected после первого успеха.
+  bool _foundPads = false;
+
   /// Подписка на сырые события — для диагностики «события не доходят».
   StreamSubscription<gp.GamepadEvent>? _rawSub;
 
@@ -109,9 +115,11 @@ class PluginGamepadSource implements GamepadSource {
     _focused = focused;
     AppLog.stage('gamepad: фокус окна = $focused');
     if (focused) {
-      // Сбрасываем счётчик пустых ответов и сразу перепрашиваем: окно
-      // стало активным, устройства должны появиться.
+      // Сбрасываем счётчик пустых ответов и флаг найденных контроллеров:
+      // окно стало активным, устройства должны появиться, и нужно перепрашивать
+      // список (старые GamepadController могли умереть при потере фокуса).
       _emptyStreak = 0;
+      _foundPads = false;
       unawaited(prime());
     }
   }
@@ -148,6 +156,17 @@ class PluginGamepadSource implements GamepadSource {
     try {
       AppLog.trace('gamepad: prime() #$_primeCalls, фокус окна: $_focused');
       _diagnosePluginOnce();
+
+      // Если контроллеры уже найдены — не вызываем list() снова.
+      // gp.Gamepads.list() создаёт НОВЫЕ GamepadController каждый раз,
+      // и каждый при создании подписывается на нативные события.
+      // Старые подписки конфликтуют, убивая поток событий после первого.
+      // Полагаемся на onConnected/onDisconnected после первого успеха.
+      if (_foundPads) {
+        AppLog.trace('gamepad: prime() пропущен (контроллеры уже найдены)');
+        return;
+      }
+
       final pads = await gp.Gamepads.list();
       AppLog.trace('gamepad: list() вернул ${pads.length} контроллер(ов)');
       for (final pad in pads) {
@@ -194,6 +213,7 @@ class PluginGamepadSource implements GamepadSource {
       }
 
       _emptyStreak = 0;
+      _foundPads = true;
       final first = pads.first;
       final name = first.name;
       AppLog.stage('gamepad: list() НАШЁЛ ${pads.length} -> "$name"');
