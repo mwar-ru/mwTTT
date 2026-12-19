@@ -245,13 +245,18 @@ class _ControlHintsWidget extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // На Android и iOS подсказки не нужны вовсе: там только касание,
+    // клавиатуры и геймпада у пользователя нет, а место под подписями
+    // занимает игровое поле. Проверка здесь, а не в controls.dart —
+    // модуль остаётся чистым Dart без dart:io.
+    const bool onMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
     final hints = hintsFor(
       hasGamepad: gamepadStatus.connected,
       vendorId: gamepadStatus.vendorId,
+      onMobile: onMobile,
     );
 
-    // На мобильных подсказки не показываем: там есть касание, ничего
-    // объяснять не нужно, а место под подписями занимает игровое поле.
     if (!hints.visible) return const SizedBox.shrink();
 
     return Column(

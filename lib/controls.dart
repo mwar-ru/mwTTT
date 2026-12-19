@@ -44,16 +44,27 @@ class ControlHints {
   const ControlHints({
     required this.layout,
     required this.kind,
+    this.onMobile = false,
   });
 
   final ControlLayout layout;
   final InputKind kind;
 
+  /// Мобильная платформа (Android/iOS): подсказки не нужны вовсе.
+  ///
+  /// Поле, а не Platform внутри класса — так модуль остаётся чистым Dart
+  /// и тестируется без dart:io. Значение передаёт вызывающая сторона
+  /// (см. hintsFor).
+  final bool onMobile;
+
   /// Показывать ли подсказки вообще.
   ///
   /// На телефоне и планшете — нет: только касание, ничего объяснять
   /// не нужно, а место под подписями занимает игровое поле.
-  bool get visible => kind != InputKind.mouse || layout != ControlLayout.keyboard;
+  bool get visible {
+    if (onMobile) return false;
+    return kind != InputKind.mouse || layout != ControlLayout.keyboard;
+  }
 
   /// Все подсказки в порядке отображения.
   List<ControlHint> get all => [
@@ -194,13 +205,19 @@ ControlLayout layoutForDevice({
 }
 
 /// Активные подсказки для текущего состояния ввода.
+///
+/// [onMobile] — запускаемся ли на телефоне/планшете. Модуль намеренно
+/// не импортирует dart:io: проверку платформы делает вызывающий код
+/// (см. _ControlHintsWidget в main.dart), так модуль тестируется.
 ControlHints hintsFor({
   required bool hasGamepad,
   int? vendorId,
+  bool onMobile = false,
 }) {
   final layout = layoutForDevice(hasGamepad: hasGamepad, vendorId: vendorId);
   return ControlHints(
     layout: layout,
     kind: hasGamepad ? InputKind.gamepad : InputKind.keyboard,
+    onMobile: onMobile,
   );
 }
