@@ -40,20 +40,31 @@ void main() {
       expect(AppLog.lines, 0);
     });
 
-    test('запись в недоступный каталог не бросает исключений', () {
-      // Путь, который нельзя создать как каталог (файл вместо папки).
+    test('недоступный каталог пропускается, записи не бросают исключений', () {
+      // Каталог, который нельзя создать: внутри уже лежащего файла.
       final blocker = File(
         '${Directory.systemTemp.path}${Platform.pathSeparator}blocker_${DateTime.now().microsecondsSinceEpoch}',
       )..writeAsStringSync('x');
+      final blocked = Directory(
+        '${blocker.path}${Platform.pathSeparator}sub',
+      );
       addTearDown(() {
         AppLog.close();
         if (blocker.existsSync()) blocker.deleteSync();
       });
 
-      expect(
-        () => AppLog.init(directory: blocker, echo: false),
-        returnsNormally,
-      );
+      expect(() => AppLog.init(directory: blocked, echo: false), returnsNormally);
+
+      // Недоступный каталог — первый кандидат, но он не выбрался: либо лог
+      // не создан вовсе, либо открыт в одном из запасных каталогов.
+      expect(AppLog.candidates.first, blocked.path);
+      final path = AppLog.path;
+      if (path != null) {
+        expect(path, isNot(contains(blocked.path)));
+      }
+
+      // Логирование не должно мешать приложению даже без файла.
+      expect(() => AppLog.info('после недоступного лога'), returnsNormally);
     });
 
     test('fallbackDirectories содержит временный каталог', () {
