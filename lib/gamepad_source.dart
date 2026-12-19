@@ -157,15 +157,12 @@ class PluginGamepadSource implements GamepadSource {
         );
       }
 
-      // Диспоуним контроллеры прошлого опроса: GamepadController при
-      // создании автоматически подписывается на события, а list() мы
-      // вызываем каждые 2 с — без dispose это утечка и лишние подписки.
-      for (final old in _knownPads) {
-        try {
-          await old.dispose();
-        } catch (_) {}
-      }
-      _knownPads = pads;
+      // НЕ диспоуним старые контроллеры: GamepadController при создании
+      // автоматически подписывается на нативные события Windows.Gaming.Input,
+      // и dispose() убивает этот слушатель. В логе 0.6.8 видно: приходит одно
+      // сырое событие на +96ms, потом тишина — prime() каждые 2 с диспоунит
+      // контроллеры и убивает поток событий. Держим их живыми (утечка лучше,
+      // чем мёртвый геймпад).
 
       if (pads.isEmpty) {
         _emptyStreak++;
@@ -330,6 +327,10 @@ class PluginGamepadSource implements GamepadSource {
     _rawSub = null;
     _inputs = null;
     _bound = false;
+    // Диспоуним контроллеры только при закрытии источника: dispose() убивает
+    // нативный слушатель событий Windows.Gaming.Input, поэтому в prime() мы
+    // их больше не диспоуним (иначе поток событий обрывается после первого
+    // опроса — см. лог 0.6.8).
     for (final pad in _knownPads) {
       try {
         pad.dispose();
