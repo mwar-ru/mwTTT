@@ -177,6 +177,8 @@ jobs:
 
       # FileProvider: без него content:// URI для APK не получить, а
       # системный установщик пакетов file:// URI с Android 7 не принимает.
+      # Правка манифеста — в tools/wire-file-provider.py: inline-Python с
+      # ${applicationId} внутри YAML ломал разбор workflow.
       - name: Add FileProvider for APK install
         run: |
           res=android/app/src/main/res/xml
@@ -191,41 +193,7 @@ jobs:
             <files-path name="files" path="." />
           </paths>
           XML
-
-          manifest=android/app/src/main/AndroidManifest.xml
-          python3 - "$manifest" <<'PY'
-          import re
-          import sys
-
-          path = sys.argv[1]
-          text = open(path, encoding="utf-8").read()
-
-          if "mwttt.fileprovider" in text:
-              print("FileProvider уже в манифесте")
-              sys.exit(0)
-
-          provider = """        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/file_paths" />
-        </provider>"""
-
-          # Манифест Flutter-шаблона не содержит </application>? — содержит.
-          # Вставляем provider перед его закрытием.
-          if "</application>" not in text:
-              print("::error::в AndroidManifest.xml нет закрывающего тега application")
-              sys.exit(1)
-          text = text.replace("    </application>", provider + "\n    </application>", 1)
-
-          # QUERY_ALL_PACKAGES не нужен: ACTION_VIEW по content:// URI
-          # обрабатывает системный установщик, он виден всегда.
-          open(path, "w", encoding="utf-8").write(text)
-          print("FileProvider добавлен в манифест")
-          PY
+          python3 tools/wire-file-provider.py android/app/src/main/AndroidManifest.xml
 
       - name: Install dependencies
         run: flutter pub get
