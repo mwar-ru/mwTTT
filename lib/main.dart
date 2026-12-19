@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'game.dart';
 import 'gamepad.dart';
 import 'gamepad_source.dart';
+import 'logger.dart';
 import 'sound.dart';
 import 'updater.dart';
 
@@ -24,7 +25,13 @@ const Color kMarkOColor = Color(0xFFFFB300);
 const Color kUpdateAccent = Color(0xFF4DD0E1);
 
 void main() {
+  // Лог открываем ПЕРВЫМ делом: если окно пустое, единственная зацепка —
+  // записи в файле рядом с EXE. До runApp и на каждом этапе пишем сюда же.
+  AppLog.init();
+  AppLog.stage('main() начат, версия $kAppVersion');
+
   WidgetsFlutterBinding.ensureInitialized();
+  AppLog.stage('WidgetsFlutterBinding инициализирован');
 
   // Пустое окно вместо ошибки — худший сценарий: пользователь не знает,
   // что произошло. Любое падение показываем на экране, а не только в логе:
@@ -45,7 +52,21 @@ void main() {
     return true;
   };
 
-  runApp(const TicTacToeApp());
+  try {
+    AppLog.stage('runApp() вызывается');
+    runApp(const TicTacToeApp());
+    AppLog.stage('runApp() вернулся');
+  } catch (error, stack) {
+    AppLog.error('исключение в runApp', error, stack);
+    _reportStartupError(error, stack);
+    rethrow;
+  }
+
+  // Первый кадр отрисован — значит движок жив, и пустой экран это уже
+  // проблема содержимого, а не инициализации.
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    AppLog.stage('первый кадр отрисован');
+  });
 }
 
 /// Печатает ошибку в консоль (видна при запуске EXE из терминала) и
@@ -56,6 +77,7 @@ void main() {
 void _reportStartupError(Object error, StackTrace? stack) {
   debugPrint('mwTTT: ошибка времени выполнения: $error');
   if (stack != null) debugPrint(stack.toString());
+  AppLog.error('ошибка времени выполнения', error, stack);
   CrashLog.write(error: error, stack: stack);
 }
 
@@ -267,17 +289,25 @@ class _HomePageState extends State<HomePage> {
   /// Нативный плагин может упасть на платформе без реализации — тогда игра
   /// продолжает работать без звука/контроллера вместо пустого экрана.
   SoundPlayer _initSound() {
+    AppLog.stage('инициализация звука');
     try {
-      return widget.soundPlayer ?? AudioplayersSoundPlayer();
-    } catch (_) {
+      final player = widget.soundPlayer ?? AudioplayersSoundPlayer();
+      AppLog.stage('звук готов: ${player.runtimeType}');
+      return player;
+    } catch (error, stack) {
+      AppLog.error('звук упал, используется заглушка', error, stack);
       return SilentSoundPlayer();
     }
   }
 
   GamepadSource _initGamepad() {
+    AppLog.stage('инициализация геймпада');
     try {
-      return widget.gamepadSource ?? PluginGamepadSource();
-    } catch (_) {
+      final source = widget.gamepadSource ?? PluginGamepadSource();
+      AppLog.stage('геймпад готов: ${source.runtimeType}');
+      return source;
+    } catch (error, stack) {
+      AppLog.error('геймпад упал, используется заглушка', error, stack);
       return FakeGamepadSource();
     }
   }
@@ -315,16 +345,21 @@ class _HomePageState extends State<HomePage> {
   @override
   void initState() {
     super.initState();
+    AppLog.stage('HomePage.initState');
     // Плагины поднимаются после первого кадра: синхронный вызов в initState
     // ронял виджет целиком и давал пустое окно на Windows.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      AppLog.stage('postFrameCallback: подписка на геймпад');
       try {
         _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);
         _gamepadStatusSub = _gamepad.status.listen(_onGamepadStatus);
-      } catch (_) {
+        AppLog.stage('подписка на геймпад установлена');
+      } catch (error, stack) {
         // Контроллер недоступен на этой платформе — играем без него.
+        AppLog.error('подписка на геймпад упала', error, stack);
       }
+      AppLog.stage('gamepad.prime()');
       unawaited(_gamepad.prime());
       // Windows отдаёт устройства Windows.Gaming.Input только когда окно
       // в фокусе: перепрашиваем список периодически и при возврате фокуса.
@@ -336,7 +371,9 @@ class _HomePageState extends State<HomePage> {
       }
       _appLifecycle = AppLifecycleListener(onResume: _onAppResumed);
       WidgetsBinding.instance.addObserver(_appLifecycle!);
+      AppLog.stage('запуск проверки обновлений');
       unawaited(_checkForUpdate());
+      AppLog.stage('initState полностью завершён');
     });
   }
 
@@ -560,6 +597,7 @@ class _HomePageState extends State<HomePage> {
 
   @override
   Widget build(BuildContext context) {
+    AppLog.stage('HomePage.build вызван');
     final line = _game.winningLine;
 
     return Focus(

@@ -30,5 +30,9 @@ key.properties
 # Файл с паролем keystore, который создаёт tools/create-keystore.ps1
 mwttt-keystore-password.txt
 
+# Распакованный Windows-бандл для чтения реального лога рядом с EXE
+mwttt-windows/
+mwttt-run.log
+
 # Local AI HTML demo preview
 .mwai_preview/

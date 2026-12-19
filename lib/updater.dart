@@ -24,7 +24,7 @@ const String kRepoName = 'mwTTT';
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.6.1';
+const String kAppVersion = '0.6.2';
 
 /// API-адрес последнего релиза репозитория.
 final Uri kLatestReleaseUri = Uri.parse(
