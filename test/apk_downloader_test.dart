@@ -39,10 +39,17 @@ void main() {
         isFalse,
         reason: 'не https — не принимаем',
       );
-      // Файл на github.com, но не релиз проекта.
+      // Файл на github.com, но не релиз проекта: домен сам по себе не
+      // гарантия, путь обязан вести к нашему репозиторию.
       expect(
         isSafeDownloadUrl('https://github.com/other/repo/releases/download/v1/a.apk'),
         isFalse,
+      );
+      expect(
+        isSafeDownloadUrl('https://objects.githubusercontent.com/other/repo/'
+            'releases/download/v1/a.apk'),
+        isFalse,
+        reason: 'CDN тоже обязан указывать на наш репозиторий',
       );
       expect(isSafeDownloadUrl('file:///C:/Windows/x.apk'), isFalse);
       expect(isSafeDownloadUrl(''), isFalse);

@@ -31,7 +31,10 @@ const Set<String> kAllowedDownloadHosts = <String>{
 /// Проверка ссылки на артефакт перед скачиванием.
 ///
 /// Строка приходит из сети и по ней идёт HTTP-запрос с записью файла на
-/// диск, поэтому принимаются только https на доменах GitHub.
+/// диск, поэтому принимаются только https на доменах GitHub И путь,
+/// ведущий к релизам именно этого проекта: чужой файл на том же github.com
+/// скачивать нельзя (домен сам по себе не гарантия — путь обязан
+/// содержать /mwar-ru/mwTTT/).
 bool isSafeDownloadUrl(String url) {
   Uri? uri;
   try {
@@ -41,9 +44,15 @@ bool isSafeDownloadUrl(String url) {
   }
   if (uri.scheme != 'https') return false;
   if (!kAllowedDownloadHosts.contains(uri.host.toLowerCase())) return false;
-  // Путь обязан вести к релизам проекта: чужой файл с GitHub не качаем.
-  return uri.path.contains('/releases/download/') ||
-      uri.path.contains('/releases/expanded_assets/');
+
+  final path = uri.path;
+  final isReleasePath = path.contains('/releases/download/') ||
+      path.contains('/releases/expanded_assets/');
+  if (!isReleasePath) return false;
+
+  // Путь обязан вести к релизам проекта: github.com/other/repo/... —
+  // чужой репозиторий, его файлы не качаем.
+  return path.contains('/$kRepoOwner/$kRepoName/');
 }
 
 /// Состояние скачивания для интерфейса.
