@@ -143,7 +143,7 @@ class ControlIconPainter extends CustomPainter {
       ..style = PaintingStyle.fill;
     canvas.drawCircle(
         Offset(size.width / 2, size.height / 2), size.shortestSide * 0.46, fill);
-    _paintText(canvas, size, text, Colors.white);
+    _paintText(canvas, size, text, const Color(0xFFFFFFFF));
   }
 
   void _paintWideButton(
