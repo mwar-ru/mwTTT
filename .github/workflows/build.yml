@@ -126,6 +126,18 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
+      # Кэш Gradle: 429 от Maven Central ловится не на первом скачивании
+      # плагинов, а на Kotlin-артефактах. Повторный прогон с кэшем не тянет
+      # их из сети заново, поэтому шанс уйти от rate-limit выше.
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       # Подписание релизного APK своим ключом.
       #
       # Ключ создаёт tools/create-keystore.ps1 локально; в CI он приходит
