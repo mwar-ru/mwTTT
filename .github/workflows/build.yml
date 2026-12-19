@@ -194,9 +194,12 @@ jobs:
       # проекта, поэтому сборка повторяется с паузой.
       - name: Build APK (with retry on transient network errors)
         run: |
+          # 429 от Maven держался дольше 3.5 минут: 4 попытки с паузами
+          # 30/60/120 с не дотянули. Стало 6 попыток с паузами 60/120/240/
+          # 480/960 с — суммарно около 30 минут ожидания перед падением.
           attempt=1
-          max=4
-          delay=30
+          max=6
+          delay=60
           until flutter build apk --release; do
             if [ "$attempt" -ge "$max" ]; then
               echo '::error::flutter build apk failed after '"$attempt"' attempts'
@@ -453,10 +456,16 @@ jobs:
 
   # GitHub Release создаётся только при пуше тега вида v*:
   # собираем артефакты всех платформ в один релиз.
+  #
+  # Android намеренно НЕ входит в needs: его сборка падает на транзитном
+  # 429 от Maven Central (инфраструктура, не код проекта), а такой сбой
+  # блокировал выпуск Windows- и Linux-артефактов, которые уже собраны.
+  # APK добавляется в релиз, когда он собрался; отсутствующий файл
+  # action-gh-release игнорирует (fail_on_unmatched_files=false).
   release:
     name: GitHub Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [analyze-and-test, android, linux, windows]
+    needs: [analyze-and-test, linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
