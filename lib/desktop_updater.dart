@@ -134,26 +134,15 @@ bool _runDetached(String scriptPath) {
   final executable = _applyExecutable;
   final arguments = _applyArguments(scriptPath);
   try {
-    Process.start(
-      executable,
-      arguments,
-      mode: ProcessStartMode.detached,
-      includeParentStdout: false,
-      includeParentStderr: false,
-    );
+    Process.start(executable, arguments, mode: ProcessStartMode.detached);
     return true;
   } catch (detachedError) {
     AppLog.warn(
-      'обновление: detached недоступен ($detachedError), запускаю обычным ' 'процессом',
+      'обновление: detached недоступен ($detachedError), запускаю обычным процессом',
     );
   }
   try {
-    Process.start(
-      executable,
-      arguments,
-      includeParentStdout: false,
-      includeParentStderr: false,
-    );
+    Process.start(executable, arguments);
     return true;
   } catch (error) {
     AppLog.error('обновление: помощник не запустился', error);

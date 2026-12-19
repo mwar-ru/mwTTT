@@ -126,7 +126,16 @@ class PluginGamepadSource implements GamepadSource {
     _diagnosed = true;
     try {
       AppLog.stage('gamepad: normalizer = ${gp.Gamepads.normalizer}');
-      AppLog.stage('gamepad: Gamepads.events подписка возможна');
+      // Плагин определяет платформу автоматически, но нормализация
+      // ленивая: без активного слушателя событий не создаётся. Явно
+      // задаём Windows, чтобы исключить «не угаданную» платформу.
+      try {
+        gp.Gamepads.normalizer =
+            gp.GamepadNormalizer.forPlatform(gp.GamepadPlatform.windows);
+        AppLog.stage('gamepad: normalizer задан принудительно (windows)');
+      } catch (error) {
+        AppLog.warn('gamepad: не удалось задать normalizer ($error)');
+      }
     } catch (error) {
       AppLog.warn('gamepad: диагностика плагина не удалась ($error)');
     }
