@@ -35,7 +35,13 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: Test
-        run: flutter test
+        # --reporter expanded: при падении в логе видно название каждого
+        # теста и причину, а не только «3 failed» в конце.
+        run: flutter test --reporter expanded
+        env:
+          # AppLog дублирует каждую запись в stdout; в CI это сотни строк,
+          # в которых не найти реальную причину падения.
+          MWTTT_LOG_ECHO: 'false'
 
   # Платформенный каркас (android/, linux/, windows/) генерируется на месте:
   # в репозитории нет бинарного gradle-wrapper.jar, а flutter create в корне

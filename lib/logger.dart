@@ -84,8 +84,11 @@ class AppLog {
   /// Открыть лог. Никогда не бросает исключений.
   ///
   /// [directory] позволяет указать каталог явно (тесты).
-  static void init({Directory? directory, bool echo = true}) {
-    _echo = echo;
+  /// [echo] — дублировать записи в stdout; по умолчанию берётся из
+  /// переменной окружения MWTTT_LOG_ECHO (в CI её выключают: сотни строк
+  /// в логе скрывают реальную причину падения).
+  static void init({Directory? directory, bool? echo}) {
+    _echo = echo ?? _echoFromEnvironment();
     _candidates = <String>[
       if (directory != null) directory.path,
       ...fallbackDirectories(),
@@ -121,6 +124,17 @@ class AppLog {
       _file = null;
       _path = null;
       return false;
+    }
+  }
+
+  /// Эхо в stdout включено, если MWTTT_LOG_ECHO не выставлен в false.
+  static bool _echoFromEnvironment() {
+    try {
+      final value = Platform.environment['MWTTT_LOG_ECHO'];
+      if (value == null) return true;
+      return value.trim().toLowerCase() != 'false';
+    } catch (_) {
+      return true;
     }
   }
 

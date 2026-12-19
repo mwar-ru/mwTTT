@@ -50,13 +50,32 @@ typedef ApkOpenHandler = Future<InstallResult> Function(String path);
 
 /// Открыть APK системным установщиком пакетов.
 ///
-/// Никогда не бросает исключений: отсутствие нативной реализации или
-/// отказ системы — это обычная ситуация, а не падение приложения.
+/// Проверки файла выполняются ЗДЕСЬ, а не в платформенной части: они не
+/// зависят от платформы и должны выполняться в том числе когда
+/// передан [handler] (тесты). Никогда не бросает исключений: отсутствие
+/// нативной реализации или отказ системы — обычная ситуация.
 Future<InstallResult> installApk(
   String path, {
   ApkOpenHandler? handler,
 }) async {
-  final run = handler ?? _defaultOpen;
+  // Файл проверяем до вызова обработчика: отдавать системе
+  // несуществующий или пустой APK бессмысленно.
+  final file = File(path);
+  if (!file.existsSync()) {
+    AppLog.warn('установка APK: файл не найден — $path');
+    return const InstallResult(ok: false, message: 'скачанный файл не найден');
+  }
+
+  final length = file.lengthSync();
+  if (length == 0) {
+    AppLog.warn('установка APK: файл пустой — $path');
+    return const InstallResult(
+      ok: false,
+      message: 'скачанный файл пустой — скачайте APK заново',
+    );
+  }
+
+  final run = handler ?? _openViaChannel;
   try {
     return await run(path);
   } catch (error, stack) {
@@ -65,20 +84,9 @@ Future<InstallResult> installApk(
   }
 }
 
-Future<InstallResult> _defaultOpen(String path) async {
-  final file = File(path);
-  if (!file.existsSync()) {
-    return const InstallResult(ok: false, message: 'скачанный файл не найден');
-  }
-
-  final length = file.lengthSync();
-  if (length == 0) {
-    return const InstallResult(
-      ok: false,
-      message: 'скачанный файл пустой — скачайте APK заново',
-    );
-  }
-
+/// Передать файл нативному коду Activity через MethodChannel.
+Future<InstallResult> _openViaChannel(String path) async {
+  final length = File(path).lengthSync();
   AppLog.stage('установка APK: $path ($length байт)');
 
   try {
