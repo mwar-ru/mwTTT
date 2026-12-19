@@ -17,6 +17,14 @@ import 'package:http/http.dart' as http;
 
 import 'logger.dart';
 
+/// Репозиторий проекта: из него берутся релизы и артефакты.
+///
+/// Константы объявлены здесь, а не в updater.dart: их используют обе
+/// проверки ссылок (страница релиза и файл артефакта), а взаимный импорт
+/// двух модулей ради двух строк — лишняя связность.
+const String kRepoOwner = 'mwar-ru';
+const String kRepoName = 'mwTTT';
+
 /// Хосты, у которых разрешено брать файлы артефактов.
 ///
 /// GitHub отдаёт ассеты релизов либо с github.com, либо с objects.githubusercontent.com

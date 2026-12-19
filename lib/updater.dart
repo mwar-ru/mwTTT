@@ -19,8 +19,11 @@ import 'package:url_launcher/url_launcher.dart' as ul;
 import 'apk_downloader.dart' show isSafeDownloadUrl;
 
 /// Репозиторий проекта: из него берутся релизы.
-const String kRepoOwner = 'mwar-ru';
-const String kRepoName = 'mwTTT';
+///
+/// Константы объявлены в lib/apk_downloader.dart (их используют обе
+/// проверки ссылок) и реэкспортируются отсюда, чтобы у прежних импортов
+/// `package:mwttt/updater.dart` ничего не сломалось.
+export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 
 /// Версия приложения, с которой сравниваются релизы.
 ///
