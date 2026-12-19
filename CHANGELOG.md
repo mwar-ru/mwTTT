@@ -4,6 +4,19 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 проект придерживается [семантического версионирования](https://semver.org/lang/ru/).
 
+## [0.6.10] - 2026-12-19
+
+### Fixed
+- **APK не попадал в GitHub Release.** В 0.6.4 я убрал `android` из `needs`
+  у джобы `release` (она падала на 429 от Maven Central и блокировала уже
+  собранные Windows/Linux-артефакты). Android вернулся в параллельное
+  выполнение и перестал успевать: в логе 0.6.9 видно `Found 2 artifact(s)`
+  и `mwttt-android.apk does not match any files` — Release стартовал в
+  14:36:35, а Android догрузил артефакт в 14:36:41. `android` снова в
+  `needs`, а скачивание артефактов сделано нефатальным
+  (`continue-on-error`): падение Android больше не заблокирует релиз,
+  но гонки не будет.
+
 ## [0.6.9] - 2026-12-19
 
 ### Fixed
