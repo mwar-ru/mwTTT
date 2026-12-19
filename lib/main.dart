@@ -350,6 +350,14 @@ class _HomePageState extends State<HomePage> {
     // ронял виджет целиком и давал пустое окно на Windows.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      // Звук — ленивый late final; без явного обращения он поднимался
+      // только по первому ходу (в логе это «инициализация звука» на
+      // десятках секунд). Прогреваем при старте, чтобы звук был готов.
+      AppLog.stage('postFrameCallback: прогрев звука');
+      try {
+        // ignore: unused_local_variable
+        final warmup = _sound;
+      } catch (_) {}
       AppLog.stage('postFrameCallback: подписка на геймпад');
       try {
         _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);

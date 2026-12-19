@@ -11,6 +11,7 @@ import 'dart:async';
 import 'package:gamepads/gamepads.dart' as gp;
 
 import 'gamepad.dart';
+import 'logger.dart';
 
 /// Поток событий геймпада и его состояния подключения.
 abstract class GamepadSource {
@@ -74,16 +75,23 @@ class PluginGamepadSource implements GamepadSource {
     try {
       final pads = await gp.Gamepads.list();
       if (pads.isEmpty) {
+        // На Windows list() пуст, если окно не в фокусе: следующий опрос
+        // подхватит контроллер. Логируем, чтобы по файлу было видно, дошёл
+        // ли запрос до плагина и что он ответил, а не гадать по статусу UI.
+        AppLog.trace('gamepad: list() пуст — устройств нет (окно не в фокусе?)');
         // Пустой список — не ошибка, но в UI полезно видеть, что запрос
         // ушёл и устройств не нашли (а не что подписка вообще не работает).
         _publish(const GamepadStatus(note: 'list() не нашёл устройств'));
         return;
       }
-      _publish(GamepadStatus(connected: true, name: pads.first.name));
+      final name = pads.first.name;
+      AppLog.stage('gamepad: list() нашёл ${pads.length} -> $name');
+      _publish(GamepadStatus(connected: true, name: name));
     } catch (error) {
       // Платформы без реализации или сбой плагина — не фатально,
-      // но причину показываем, иначе «геймпад не работает» остаётся
-      // необъяснимым.
+      // но причину показываем и логируем, иначе «геймпад не работает»
+      // остаётся необъяснимым.
+      AppLog.error('gamepad: list() упал', error);
       _publish(GamepadStatus(note: 'плагин недоступен: $error'));
     }
   }
@@ -93,7 +101,9 @@ class PluginGamepadSource implements GamepadSource {
   /// Решает случай «окно было не в фокусе на старте» (Windows):
   /// после активации окна следующий опрос подхватывает контроллер.
   void startPolling() {
-    _pollTimer ??= Timer.periodic(pollInterval, (_) => prime());
+    if (_pollTimer != null) return;
+    AppLog.stage('gamepad: запущен опрос списка каждые $pollInterval');
+    _pollTimer = Timer.periodic(pollInterval, (_) => prime());
   }
 
   /// События подключения плагина -> единый поток статуса.
@@ -126,10 +136,17 @@ class PluginGamepadSource implements GamepadSource {
     _status.add(status);
   }
 
-  /// Нормализованное событие плагина -> нейтральный [GamepadInputKind].
+  /// Нормализовное событие плагина -> нейтральный [GamepadInputKind].
   static GamepadInputKind _normalize(gp.NormalizedGamepadEvent event) {
+    final button = event.button?.name;
+    // События кнопок редки (реальные нажатия) — логируем их, чтобы по файлу
+    // было видно, доходят ли события от контроллера вообще. Оси не логируем:
+    // при удержании стика это тысячи событий в секунду.
+    if (button != null) {
+      AppLog.trace('gamepad: кнопка $button = ${event.value}');
+    }
     return parseGamepadInput(
-      button: event.button?.name,
+      button: button,
       axis: event.axis?.name,
       value: event.value,
       deadZone: kGamepadDeadZone,
