@@ -13,14 +13,51 @@
 
 [CmdletBinding()]
 param(
-  [string]$Source = "$PSScriptRoot\..\assets\icon\app_icon.png",
-  [string]$Output = "$PSScriptRoot\..\assets\icon\app_icon.ico",
+  [string]$Source = '',
+  [string]$Output = '',
   [int[]]$Sizes = @(16, 20, 24, 32, 40, 48, 64, 128, 256)
 )
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 
+# $PSScriptRoot бывает пуст в зависимости от способа запуска скрипта, и тогда
+# относительный путь уходит в корень диска: CI ловил 'D:\assets\icon\app_icon.png'.
+# Каталог проекта ищем перебором вверх — от каталога скрипта и от текущей
+# директории — до первого вхождения мастера.
+$startDirs = @()
+if (-not [string]::IsNullOrWhiteSpace($PSScriptRoot)) { $startDirs += $PSScriptRoot }
+$cwd = (Get-Location).Path
+if ($startDirs -notcontains $cwd) { $startDirs += $cwd }
+
+function Find-Asset {
+  param([string]$RelativePath, [string[]]$StartDirs)
+
+  foreach ($start in $StartDirs) {
+    $dir = $start
+    for ($i = 0; $i -lt 6 -and -not [string]::IsNullOrWhiteSpace($dir); $i++) {
+      $candidate = Join-Path $dir $RelativePath
+      if (Test-Path -LiteralPath $candidate) { return (Resolve-Path -LiteralPath $candidate).Path }
+      $parent = Split-Path -Path $dir -Parent
+      if ([string]::IsNullOrWhiteSpace($parent) -or $parent -eq $dir) { break }
+      $dir = $parent
+    }
+  }
+  return $null
+}
+
+if ([string]::IsNullOrWhiteSpace($Source)) {
+  $Source = Find-Asset -RelativePath 'assets\icon\app_icon.png' -StartDirs $startDirs
+  if ([string]::IsNullOrWhiteSpace($Source)) {
+    throw "Не найден PNG-мастер assets\icon\app_icon.png. Искали из: $($startDirs -join ', ')"
+  }
+}
+
+if ([string]::IsNullOrWhiteSpace($Output)) {
+  $Output = Join-Path (Split-Path -Path $Source -Parent) 'app_icon.ico'
+}
+
+Write-Host "ICO: источник $Source -> $Output"
 $srcPath = (Resolve-Path $Source).Path
 $src = [System.Drawing.Image]::FromFile($srcPath)
 

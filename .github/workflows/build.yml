@@ -303,7 +303,17 @@ jobs:
       # иконке внутри окна приложения.
       - name: Rebuild ICO from PNG
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-ico.ps1
+        run: |
+          # Пути передаём явно от корня репозитория: внутри скрипта
+          # $PSScriptRoot может оказаться пустым, и относительный путь
+          # уйдёт в корень диска (CI ловил 'D:\assets\icon\app_icon.png').
+          $src = Join-Path $env:GITHUB_WORKSPACE 'assets\icon\app_icon.png'
+          $out = Join-Path $env:GITHUB_WORKSPACE 'assets\icon\app_icon.ico'
+          if (-not (Test-Path -LiteralPath $src)) {
+            Write-Host "::error::PNG-мастер не найден: $src"
+            exit 1
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-ico.ps1 -Source $src -Output $out
 
       # Иконка ставится ПОСЛЕ генерации каркаса.
       #
