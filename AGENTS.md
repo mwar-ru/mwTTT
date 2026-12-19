@@ -36,3 +36,22 @@
 
 ## 5. Специфика и накопленные знания проекта
 *(Фиксируй здесь важные особенности стека, CI и найденные подводные камни проекта — тогда даже после полной очистки контекста чата агент сразу будет о них знать и не повторит старых ошибок.)*
+
+### Геймпад (плагин gamepads ^0.1.16, Windows)
+- `GamepadController` при создании **автоматически подписывается** на события
+  (по документации пакета). `Gamepads.list()` вызывается каждые 2 с — каждый
+  раз создаются новые контроллеры. Их **обязательно диспоунить** перед новым
+  опросом и в `dispose()`, иначе утечка подписок.
+- `Gamepads.normalizer.setDeviceInfo(gamepadId, vendorId, productId)` —
+  «relevant for Linux and Windows»: без него нормализатор на Windows может
+  не выбрать правильное отображение кнопок. Зацепка на будущее.
+- На Windows источником служит `Windows.Gaming.Input`, отдающий устройства
+  **только при фокусе окна**. Лог 0.6.5 показал: `list()` пуст даже при
+  `фокус: true` — проблема глубже фокуса, нужна диагностика по уровням
+  потока (prime → events → normalizedEvents → connectionEvents).
+- `github_actions_wait` иногда возвращает СТАРЫЙ run («success за 4 сек»).
+  Сверяй `run_id` и `branch` через `github_actions_status` и передавай
+  `run_id` явно в `github_actions_wait`.
+- Синхронизируй версию в ТРЁХ местах: `pubspec.yaml`, `kAppVersion`
+  (`lib/updater.dart`), `CHANGELOG.md`. Тест `updater_test.dart` сверяет
+  `kAppVersion` с `pubspec.yaml`.
