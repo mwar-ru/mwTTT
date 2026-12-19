@@ -16,13 +16,15 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart' as ul;
 
-import 'apk_downloader.dart' show isSafeDownloadUrl;
+import 'apk_downloader.dart' show isSafeDownloadUrl, kRepoOwner, kRepoName;
 
-/// Репозиторий проекта: из него берутся релизы.
+/// Константы репозитория объявлены в lib/apk_downloader.dart (их используют
+/// обе проверки ссылок — на страницу релиза и на файл артефакта) и
+/// реэкспортируются отсюда, чтобы прежние импорты
+/// `package:mwttt/updater.dart` продолжали работать.
 ///
-/// Константы объявлены в lib/apk_downloader.dart (их используют обе
-/// проверки ссылок) и реэкспортируются отсюда, чтобы у прежних импортов
-/// `package:mwttt/updater.dart` ничего не сломалось.
+/// Внутреннему коду этого файла export видимости не даёт — поэтому имена
+/// перечислены и в import выше.
 export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 
 /// Версия приложения, с которой сравниваются релизы.
