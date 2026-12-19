@@ -249,7 +249,7 @@ class _ControlHintsWidget extends StatelessWidget {
     // клавиатуры и геймпада у пользователя нет, а место под подписями
     // занимает игровое поле. Проверка здесь, а не в controls.dart —
     // модуль остаётся чистым Dart без dart:io.
-    const bool onMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    final bool onMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
     final hints = hintsFor(
       hasGamepad: gamepadStatus.connected,
