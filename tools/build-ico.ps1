@@ -137,12 +137,17 @@ function New-PngEntry {
 
 $pngSize = 256
 
-# Данные держим в строго типизированных списках byte[]/int, а не в
-# pscustomobject: через свойство pscustomobject массив мог доезжать до
-# BinaryWriter не как byte[], и в файл попадали вместо картинок одиночные
-# байты (CI: 9 изображений, итог 159 байт).
-$sizes = New-Object System.Collections.Generic.List[int]
-$datas = New-Object System.Collections.Generic.List[byte[]]
+# Имена нейтральные: PowerShell НЕ различает регистр в именах переменных, поэтому
+# $sizes перезаписал бы параметр $Sizes пустым списком, и цикл foreach ниже не
+# выполнился бы ни разу (CI: "Изображений: 0", на выходе 6 байт — один заголовок).
+# Типы строгие (List[int]/List[byte[]]): через pscustomobject массив доезжал до
+# BinaryWriter не как byte[], и в файл попадали одиночные байты вместо картинок.
+$iconSizes = New-Object System.Collections.Generic.List[int]
+$iconData = New-Object System.Collections.Generic.List[byte[]]
+
+if ($Sizes.Count -lt 1) {
+  throw "Список размеров ICO пуст: собирать нечего"
+}
 
 foreach ($sz in $Sizes) {
   $bmp = New-ResizedBitmap -Image $src -Size $sz
@@ -160,8 +165,8 @@ foreach ($sz in $Sizes) {
   if ($bytes.Length -lt 40) {
     throw "Изображение ${sz}x${sz} слишком маленькое: $($bytes.Length) байт"
   }
-  $sizes.Add($sz)
-  $datas.Add($bytes)
+  $iconSizes.Add($sz)
+  $iconData.Add($bytes)
 
   # Тернарный оператор не используется: скрипт должен запускаться и под
   # Windows PowerShell 5.1 (powershell.exe), где его нет.
@@ -171,8 +176,11 @@ foreach ($sz in $Sizes) {
 $src.Dispose()
 
 $imagesSize = 0
-foreach ($b in $datas) { $imagesSize += $b.Length }
-Write-Host "Изображений: $($sizes.Count), суммарно $($imagesSize) байт"
+foreach ($b in $iconData) { $imagesSize += $b.Length }
+Write-Host "Изображений: $($iconSizes.Count), суммарно $($imagesSize) байт"
+if ($iconSizes.Count -lt 1) {
+  throw "Не собрано ни одного изображения"
+}
 
 # Сборка файла: ICONDIR + ICONDIRENTRY[] + изображения.
 #
@@ -181,7 +189,7 @@ Write-Host "Изображений: $($sizes.Count), суммарно $($imagesS
 # и в файл попадали вместо картинок одиночные байты (9 изображений -> 159 байт
 # при каталоге, где размеры записаны правильно).
 $headerSize = 6
-$dirSize = 16 * $sizes.Count
+$dirSize = 16 * $iconSizes.Count
 $expectedSize = $headerSize + $dirSize + $imagesSize
 
 $outStream = New-Object System.IO.MemoryStream
@@ -189,12 +197,12 @@ $writer = New-Object System.IO.BinaryWriter($outStream)
 try {
   $writer.Write([UInt16]0)                        # reserved
   $writer.Write([UInt16]1)                        # type = ICO
-  $writer.Write([UInt16][int]$sizes.Count)
+  $writer.Write([UInt16][int]$iconSizes.Count)
 
   $offset = $headerSize + $dirSize
-  for ($i = 0; $i -lt $sizes.Count; $i++) {
+  for ($i = 0; $i -lt $iconSizes.Count; $i++) {
     # Размер 256 хранится как 0 (байт диапазона 1..255).
-    $szByte = $sizes[$i]
+    $szByte = $iconSizes[$i]
     if ($szByte -ge 256) { $szByte = 0 }
     $writer.Write([Byte][int]$szByte)
     $writer.Write([Byte][int]$szByte)
@@ -202,13 +210,13 @@ try {
     $writer.Write([Byte]0)                        # reserved
     $writer.Write([UInt16]1)                      # planes
     $writer.Write([UInt16]32)                     # bit count
-    $writer.Write([UInt32][int]$datas[$i].Length)
+    $writer.Write([UInt32][int]$iconData[$i].Length)
     $writer.Write([UInt32][int]$offset)
-    $offset += $datas[$i].Length
+    $offset += $iconData[$i].Length
   }
 
-  for ($i = 0; $i -lt $datas.Count; $i++) {
-    $buf = $datas[$i]
+  for ($i = 0; $i -lt $iconData.Count; $i++) {
+    $buf = $iconData[$i]
     $writer.Write($buf, 0, $buf.Length)
   }
   $writer.Flush()
@@ -225,14 +233,14 @@ if ($fileBytes.Length -ne $expectedSize) {
 
 $outPath = (Join-Path (Split-Path -Parent $Output) ([System.IO.Path]::GetFileName($Output)))
 [System.IO.File]::WriteAllBytes($outPath, $fileBytes)
-Write-Host "ICO written: $outPath ($($fileBytes.Length) bytes, $($sizes.Count) images)"
+Write-Host "ICO written: $outPath ($($fileBytes.Length) bytes, $($iconSizes.Count) images)"
 
 # Проверка результата по заголовку и каталогу записей.
 $bytes = [System.IO.File]::ReadAllBytes($outPath)
 $reserved = [BitConverter]::ToUInt16($bytes, 0)
 $type = [BitConverter]::ToUInt16($bytes, 2)
 $count = [BitConverter]::ToUInt16($bytes, 4)
-if ($reserved -ne 0 -or $type -ne 1 -or $count -ne $sizes.Count) {
+if ($reserved -ne 0 -or $type -ne 1 -or $count -ne $iconSizes.Count) {
   throw "Malformed ICO header: reserved=$reserved type=$type count=$count"
 }
 for ($i = 0; $i -lt $count; $i++) {
