@@ -59,12 +59,15 @@ String windowsApplyScript({
 }) {
   final exe = '\$appDirectory${Platform.pathSeparator}$exeName';
   return r'''
-$ErrorActionPreference = 'SilentlyContinue'
 Start-Sleep -Milliseconds 1500
 $exe = <EXE>
 $app = <APP>
 $zip = <ZIP>
 $deadline = (Get-Date).AddSeconds(<WAIT>)
+# Глобальный ErrorActionPreference тут не нужен: он подавил бы ошибку
+# распаковки и переноса файлов, и обновление выглядело бы успешным при
+# битом бандле. Исключение в цикле ожидания штатное — EXE ещё держится
+# системой, поэтому оно глушится локально.
 while ((Get-Date) -lt $deadline) {
     try {
         $fs = [System.IO.File]::Open($exe, 'Open', 'ReadWrite', 'None')
@@ -79,7 +82,11 @@ Start-Sleep -Milliseconds 800
 # распаковывается в папку-контейнер. Берём содержимое этой папки: иначе
 # EXE оказался бы на уровень глубже и запуск упал бы.
 $stage = Join-Path $env:TEMP ('mwttt-unpack-' + [guid]::NewGuid().ToString('N'))
-$log = Join-Path $stage 'apply.log'
+# Лог кладём рядом со скриптом, а не в $stage: каталог распаковки
+# создаётся только внутри Expand-Archive, и до этого момента путь в него
+# не записывался бы. Плюс $stage удаляется при успехе — лог уехал бы вместе
+# с ним, и причину сбоя не удалось бы прочитать.
+$log = Join-Path $env:TEMP ('mwttt-apply-' + [guid]::NewGuid().ToString('N') + '.log')
 try {
     Expand-Archive -LiteralPath $zip -DestinationPath $stage -ErrorAction Stop
     $inner = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
@@ -88,7 +95,6 @@ try {
     # система, перенос обрывается на середине и бандл остаётся неполным
     # (следующий запуск даёт пустое окно). robocopy переносит каталог
     # целиком и перебирает заблокированные файлы на повторных попытках.
-    $copyLog = Join-Path $env:TEMP ('mwttt-copy-' + [guid]::NewGuid().ToString('N'))
     $rc = Start-Process -FilePath robocopy -ArgumentList @($source, $app, '/E', '/R:3', '/W:2', '/NFL', '/NDL', '/NJH', '/NP') -Wait -PassThru -NoNewWindow
     # robocopy возвращает коды 0-7 при успехе, 8+ — ошибки.
     if ($rc.ExitCode -ge 8) {

@@ -72,8 +72,13 @@ void main() {
         appDirectory: appDir,
       );
 
-      expect(script, contains('apply.log'));
+      // Лог пишется в %TEMP, а не в каталог распаковки: тот удаляется при
+      // успехе, и причину сбоя иначе не прочитать.
+      expect(script, contains('mwttt-apply-'));
+      // Raw-строка: $log в Dart без экранирования стал бы интерполяцией.
+      expect(script, contains(r'Out-File -FilePath $log'));
       expect(script, contains('exit 1'));
+      // Глобальный SilentlyContinue подавил бы ошибку распаковки.
       expect(script, isNot(contains(r'$ErrorActionPreference')));
     });
 
