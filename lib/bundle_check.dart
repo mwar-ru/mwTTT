@@ -22,6 +22,19 @@ const String kBundleAssetsDirName = 'flutter_assets';
 /// Файл данных ICU: есть в каждом бандле Flutter.
 const String kBundleIcuFileName = 'icudtl.dat';
 
+/// Скомпилированный Dart-код приложения (Flutter Windows/Linux).
+///
+/// Без него EXE стартует, окно рисуется, но UI пуст: движок не может
+/// загрузить приложение. Именно этот файл чаще всего не дописывается
+/// при распаковке поверх работающей копии бандла.
+const String kBundleAppFileName = 'app.so';
+
+/// Минимальный разумный размер каталога ассетов в байтах.
+///
+/// Реальный бандл содержит NOTICES.Z и манифесты — суммарно десятки
+/// килобайт. Значение ниже означает, что часть файлов не записалась.
+const int kBundleMinAssetsBytes = 4096;
+
 /// Сколько файлов перечислять в отчёте лога.
 const int kBundleReportLimit = 30;
 
@@ -112,6 +125,24 @@ BundleCheck checkBundle(String? directory) {
     }
   }
 
+  // app.so — скомпилированный Dart-код. Его отсутствие или нулевой размер
+  // даёт ровно тот симптом, который ловили месяцами: EXE работает, окно
+  // рисуется, но интерфейс пуст — движку нечего выполнять.
+  final appFile = File(
+    '${dataDir.path}${Platform.pathSeparator}$kBundleAppFileName',
+  );
+  if (!appFile.existsSync()) {
+    problems.add(
+      'нет $kBundleAppFileName в $kBundleDataDirName — '
+      ' Dart-код приложения не распаковался',
+    );
+  } else {
+    report.add('bundle: $kBundleAppFileName = ${_sizeOrError(appFile)} байт');
+    if (_sizeOf(appFile) == 0) {
+      problems.add('$kBundleAppFileName пустой (0 байт) — файл не дописался');
+    }
+  }
+
   final assetsDir = Directory(
     '${dataDir.path}${Platform.pathSeparator}$kBundleAssetsDirName',
   );
@@ -145,6 +176,12 @@ BundleCheck checkBundle(String? directory) {
   if (bytes == 0) {
     problems.add('все файлы ассетов нулевого размера');
     return BundleCheck(fatal: true, problems: problems, report: report);
+  }
+  if (bytes < kBundleMinAssetsBytes) {
+    problems.add(
+      'каталог $kBundleAssetsDirName подозрительно мал: $bytes байт '
+      '(меньше $kBundleMinAssetsBytes) — часть файлов не записалась',
+    );
   }
 
   return BundleCheck(fatal: false, problems: problems, report: report);

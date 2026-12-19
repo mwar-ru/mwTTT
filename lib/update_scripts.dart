@@ -79,15 +79,32 @@ Start-Sleep -Milliseconds 800
 # распаковывается в папку-контейнер. Берём содержимое этой папки: иначе
 # EXE оказался бы на уровень глубже и запуск упал бы.
 $stage = Join-Path $env:TEMP ('mwttt-unpack-' + [guid]::NewGuid().ToString('N'))
-Expand-Archive -LiteralPath $zip -DestinationPath $stage -Force
-$inner = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
-$source = if ($inner) { $inner.FullName } else { $stage }
-Get-ChildItem -LiteralPath $source -Force | Move-Item -Destination $app -Force
-Remove-Item -LiteralPath $stage -Recurse -Force
-Start-Process -FilePath $exe
-Start-Sleep -Seconds 2
-$here = Split-Path -Parent $MyInvocation.MyCommand.Path
-Remove-Item -LiteralPath $here -Recurse -Force
+$log = Join-Path $stage 'apply.log'
+try {
+    Expand-Archive -LiteralPath $zip -DestinationPath $stage -ErrorAction Stop
+    $inner = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
+    $source = if ($inner) { $inner.FullName } else { $stage }
+    # Move-Item переносит файлы по одному: если EXE или DLL ещё держит
+    # система, перенос обрывается на середине и бандл остаётся неполным
+    # (следующий запуск даёт пустое окно). robocopy переносит каталог
+    # целиком и перебирает заблокированные файлы на повторных попытках.
+    $copyLog = Join-Path $env:TEMP ('mwttt-copy-' + [guid]::NewGuid().ToString('N'))
+    $rc = Start-Process -FilePath robocopy -ArgumentList @($source, $app, '/E', '/R:3', '/W:2', '/NFL', '/NDL', '/NJH', '/NP') -Wait -PassThru -NoNewWindow
+    # robocopy возвращает коды 0-7 при успехе, 8+ — ошибки.
+    if ($rc.ExitCode -ge 8) {
+        "robocopy failed: exit=$($rc.ExitCode)" | Out-File -FilePath $log -Encoding utf8
+        exit 1
+    }
+    Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
+    Start-Process -FilePath $exe
+    Start-Sleep -Seconds 2
+    $here = Split-Path -Parent $MyInvocation.MyCommand.Path
+    Remove-Item -LiteralPath $here -Recurse -Force -ErrorAction SilentlyContinue
+} catch {
+    # Ошибку не проглатываем: битый бандл хуже, чем незавершённое обновление.
+    $_ | Out-String | Out-File -FilePath $log -Encoding utf8
+    exit 1
+}
 '''
       .replaceAll('<EXE>', psQuote(exe))
       .replaceAll('<APP>', psQuote(appDirectory))
@@ -127,11 +144,20 @@ sleep 0.8
 # папку-контейнер. Распаковываем её во временный каталог и переносим
 # содержимое: иначе EXE оказался бы на уровень глубже.
 STAGE="$(mktemp -d)"
-tar -xzf "$ARCHIVE" -C "$STAGE"
+if ! tar -xzf "$ARCHIVE" -C "$STAGE"; then
+    echo "tar failed: $ARCHIVE" >&2
+    exit 1
+fi
 SRC="$STAGE"
 if [ -d "$STAGE/mwttt-linux" ]; then SRC="$STAGE/mwttt-linux"; fi
 mkdir -p "$APP"
-cp -a "$SRC/." "$APP/"
+# cp -a обрывается на первом заблокированном файле, и бандл остаётся
+# неполным: следующий запуск даёт пустое окно. Копируем содержимое явно
+# и падаем при первой ошибке, а не продолжаем с битым каталогом.
+if ! cp -a "$SRC/." "$APP/"; then
+    echo "copy failed: $SRC -> $APP" >&2
+    exit 1
+fi
 rm -rf "$STAGE"
 chmod +x "$EXE" 2>/dev/null
 nohup "$EXE" >/dev/null 2>&1 &

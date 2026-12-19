@@ -47,7 +47,34 @@ void main() {
       // распаковывается в папку-контейнер: брать нужно её содержимое.
       expect(script, contains('Expand-Archive'));
       expect(script, contains('Get-ChildItem'));
-      expect(script, contains('Move-Item'));
+    });
+
+    test('переносит файлы robocopy, а не Move-Item', () {
+      // Move-Item переносит по одному файлу: на заблокированном EXE или
+      // DLL перенос обрывается, и бандл остаётся неполным — следующий
+      // запуск даёт пустое окно. robocopy перебирает заблокированные
+      // файлы на повторных попытках и переносит каталог целиком.
+      final script = windowsApplyScript(
+        archivePath: archive,
+        appDirectory: appDir,
+      );
+
+      expect(script, contains('robocopy'));
+      expect(script, contains('/R:3'));
+      expect(script, isNot(contains('Move-Item -Destination')));
+    });
+
+    test('пишет ошибку в лог вместо проглатывания', () {
+      // SilentlyContinue скрывал сбой распаковки: обновление выглядело
+      // успешным, а бандл оставался битым.
+      final script = windowsApplyScript(
+        archivePath: archive,
+        appDirectory: appDir,
+      );
+
+      expect(script, contains('apply.log'));
+      expect(script, contains('exit 1'));
+      expect(script, isNot(contains(r'$ErrorActionPreference')));
     });
 
     test('вычищает временный каталог вместе с собой', () {
@@ -101,6 +128,19 @@ void main() {
       // tar упакован как tar -czf ... -C dist mwttt-linux.
       expect(script, contains('mwttt-linux'));
       expect(script, contains('cp -a'));
+    });
+
+    test('падает при ошибке распаковки или копирования', () {
+      // cp -a обрывается на первом заблокированном файле: без проверки
+      // кода возврата бандл остаётся неполным и окно оказывается пустым.
+      final script = linuxApplyScript(
+        archivePath: '/tmp/a.tar.gz',
+        appDirectory: '/opt/mwttt',
+      );
+
+      expect(script, contains('if ! tar -xzf'));
+      expect(script, contains('if ! cp -a'));
+      expect(script, contains('exit 1'));
     });
   });
 

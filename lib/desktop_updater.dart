@@ -130,11 +130,27 @@ String get _applyExecutable => Platform.isWindows ? 'powershell.exe' : 'bash';
 /// обычным процессом: приложение сразу завершается через exit(0), а дочерний
 /// процесс на Windows и Unix не убивается автоматически при выходе родителя,
 /// поэтому помощник всё равно отработает распаковку.
+///
+/// Future из Process.start намеренно не ожидается: приложение завершается
+/// сразу после вызова, и ждать завершения процесса бессмысленно. Но ошибки
+/// запуска (нет powershell.exe, нет прав) перехватываются синхронно.
 bool _runDetached(String scriptPath) {
   final executable = _applyExecutable;
   final arguments = _applyArguments(scriptPath);
   try {
-    Process.start(executable, arguments, mode: ProcessStartMode.detached);
+    final process = Process.start(
+      executable,
+      arguments,
+      mode: ProcessStartMode.detached,
+    );
+    // Падение Future (например, исполняемый файл не найден) иначе
+    // осталось бы необработанным и молча пропало бы из лога.
+    process.then(
+      (_) {},
+      onError: (Object error) {
+        AppLog.warn('обновление: detached-процесс не поднялся ($error)');
+      },
+    );
     return true;
   } catch (detachedError) {
     AppLog.warn(
@@ -142,7 +158,13 @@ bool _runDetached(String scriptPath) {
     );
   }
   try {
-    Process.start(executable, arguments);
+    final process = Process.start(executable, arguments);
+    process.then(
+      (_) {},
+      onError: (Object error) {
+        AppLog.error('обновление: помощник не запустился', error);
+      },
+    );
     return true;
   } catch (error) {
     AppLog.error('обновление: помощник не запустился', error);

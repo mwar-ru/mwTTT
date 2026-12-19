@@ -18,13 +18,16 @@ void main() {
     if (temp.existsSync()) temp.deleteSync(recursive: true);
   });
 
-  /// Создать структуру Flutter-бандла: data/icudtl.dat + flutter_assets/.
+  /// Создать структуру Flutter-бандла:
+  /// data/app.so + data/icudtl.dat + data/flutter_assets/.
   void makeBundle({
     String name = 'bundle',
     bool withIcu = true,
     bool withAssets = true,
-    int assetBytes = 64,
+    bool withApp = true,
+    int assetBytes = 8192,
     int icuBytes = 128,
+    int appBytes = 4096,
   }) {
     final root = Directory('${temp.path}${Platform.pathSeparator}$name');
     final data = Directory(
@@ -33,6 +36,11 @@ void main() {
     data.createSync(recursive: true);
     File(root.path + Platform.pathSeparator + 'mwttt.exe').writeAsStringSync('MZ');
 
+    if (withApp) {
+      File(
+        '${data.path}${Platform.pathSeparator}$kBundleAppFileName',
+      ).writeAsStringSync('a' * appBytes);
+    }
     if (withIcu) {
       File(
         '${data.path}${Platform.pathSeparator}$kBundleIcuFileName',
@@ -92,6 +100,32 @@ void main() {
 
     expect(result.fatal, isFalse, reason: 'без ICU бандл всё же стартует');
     expect(result.describe(), contains(kBundleIcuFileName));
+  });
+
+  test('нет app.so — Dart-код не распаковался', () {
+    // Именно этот файл чаще всего не дописывается при распаковке поверх
+    // работающей копии: EXE стартует и рисует окно, но интерфейс пуст.
+    makeBundle(name: 'no-app', withApp: false);
+    final result = checkBundle('${temp.path}${Platform.pathSeparator}no-app');
+
+    expect(result.fatal, isFalse, reason: 'бандл формально стартует');
+    expect(result.describe(), contains(kBundleAppFileName));
+  });
+
+  test('app.so нулевого размера — файл не дописался', () {
+    makeBundle(name: 'zero-app', appBytes: 0);
+    final result = checkBundle('${temp.path}${Platform.pathSeparator}zero-app');
+
+    expect(result.problems.join('\n'), contains('$kBundleAppFileName пустой'));
+  });
+
+  test('ассеты подозрительно малы — часть файлов не записалась', () {
+    makeBundle(name: 'tiny-assets', assetBytes: 512);
+    final result =
+        checkBundle('${temp.path}${Platform.pathSeparator}tiny-assets');
+
+    expect(result.fatal, isFalse);
+    expect(result.describe(), contains('подозрительно мал'));
   });
 
   test('несуществующий и null каталог не роняют проверку', () {
