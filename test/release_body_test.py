@@ -92,6 +92,34 @@ def test_last_section_without_trailing():
     print('test_last_section_without_trailing: OK')
 
 
+def test_tag_suffix_stripped():
+    """Версия с тег-суффиксом (0.7.2-1) находит секцию ## [0.7.2].
+
+    Это кейс, когда основной тег занят и релиз делается по тегу v0.7.2-1,
+    но в CHANGELOG секция называется ## [0.7.2].
+    """
+    changelog = '''## [0.7.2] - 2026-12-19
+
+### Fixed
+
+- Скрыты подсказки на мобильных.
+'''
+    body = extract_version_section(changelog, '0.7.2-1')
+    assert 'Скрыты подсказки на мобильных' in body, body
+    print('test_tag_suffix_stripped: OK')
+
+
+def test_hotfix_suffix_stripped():
+    """Версия с текстовым суффиксом (0.7.2-hotfix) тоже матчится."""
+    changelog = '''## [0.7.2] - 2026-12-19
+
+- Изменение.
+'''
+    body = extract_version_section(changelog, '0.7.2-hotfix')
+    assert 'Изменение' in body, body
+    print('test_hotfix_suffix_stripped: OK')
+
+
 def test_real_changelog():
     """Проверка на реальном CHANGELOG.md проекта, если он доступен."""
     changelog_path = os.path.join(
@@ -115,5 +143,7 @@ if __name__ == '__main__':
     test_v_prefix_in_query()
     test_missing_version_returns_empty()
     test_last_section_without_trailing()
+    test_tag_suffix_stripped()
+    test_hotfix_suffix_stripped()
     test_real_changelog()
     print('\nВсе тесты release_body.py пройдены.')

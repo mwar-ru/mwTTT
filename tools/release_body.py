@@ -18,16 +18,31 @@ import re
 import sys
 
 
+def _normalize_version(version: str) -> str:
+    """Очищает версию от префикса `v` и тега-суффикса.
+
+    GitHub Release может создаваться по тегу `v0.7.2-1` (когда основной тег
+    занят), но в CHANGELOG секция называется `## [0.7.2]`. Отрезаем всё,
+    что идёт после дефиса в номере версии, чтобы `0.7.2-1` → `0.7.2`.
+    """
+    core = version.lstrip('v')
+    # Номер версии — это X.Y.Z; отрезаем хвост вида -1, -hotfix и т.п.
+    m = re.match(r'^(\d+\.\d+\.\d+)', core)
+    return m.group(1) if m else core
+
+
 def extract_version_section(changelog_text: str, version: str) -> str:
     """Возвращает текст секции `## [version]` без заголовка.
 
     Секция начинается строкой вида `## [0.7.2] - 2026-12-19` (допускаются
     префиксы `v`, пробелы) и заканчивается следующей секцией `## [` или
-    концом файла.
+    концом файла. Версия может приходить с тег-суффиксом (`0.7.2-1`).
     """
-    # Ищем заголовок нужной версии; номер может быть с префиксом v.
+    # Ищем заголовок нужной версии; номер может быть с префиксом v и
+    # тег-суффиксом после дефиса.
+    core = _normalize_version(version)
     header_pattern = re.compile(
-        r'^##\s*\[v?' + re.escape(version.lstrip('v')) + r'\].*$',
+        r'^##\s*\[v?' + re.escape(core) + r'\].*$',
         re.MULTILINE,
     )
     match = header_pattern.search(changelog_text)
