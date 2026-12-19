@@ -41,10 +41,10 @@ void main() {
     if (withAssets) {
       final assets = Directory(
         '${data.path}${Platform.pathSeparator}$kBundleAssetsDirName',
-      ).createSync();
-      final file = File(
+      )..createSync();
+      File(
         '${assets.path}${Platform.pathSeparator}AssetManifest.bin',
-      )..writeAsStringSync('y' * assetBytes);
+      ).writeAsStringSync('y' * assetBytes);
     }
   }
 
