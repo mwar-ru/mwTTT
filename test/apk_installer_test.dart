@@ -147,34 +147,53 @@ void main() {
   });
 
   group('каталог для файла обновления', () {
-    // На десктопе путь берётся из path_provider. В unit-тестах плагин
-    // не инициализирован, поэтому мокируем его нативный канал: для
-    // Windows/Linux getDownloadsDirectory/getTemporaryDirectory ходят в
-    // канал plugins.flutter.io/path_provider.
-    test('десктоп получает непустой каталог, а не null (регресс 0.6.7)', () async {
-      final messenger =
-          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    // Суть фикса 0.6.7: десктопная ветка ДОЛЖНА достигаться и возвращать
+    // путь, а не отсёквроваться по installSupported (тогда кнопка «Скачать»
+    // писала «не удалось определить папку для файла»). Проверяем через хук
+    // desktopDirectory, подменяющий path_provider.
+    test('десктоп ветвится в path_provider и не отсёквует (регресс 0.6.7)', () async {
+      final previous = debugDefaultTargetPlatformOverride;
+      try {
+        // Windows — точно не Android, чтобы пошла десктопная ветка.
+        debugDefaultTargetPlatformOverride = TargetPlatform.windows;
 
-      // channel 'path_provider' (MethodChannel в path_provider_android и
-      // в десктоп-реализации): методы getDownloadsDirectory /
-      // getTemporaryDirectory. Отдаём фиксированный путь на оба.
-      messenger.setMockMethodCallHandler(
-        const MethodChannel('plugins.flutter.io/path_provider'),
-        (call) async => '${temp.path}${Platform.pathSeparator}dl',
-      );
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(
-          const MethodChannel('plugins.flutter.io/path_provider'),
-          null,
-        ),
-      );
+        var called = false;
+        final dir = await apkCacheDirectory(
+          desktopDirectory: () async {
+            called = true;
+            return '${temp.path}${Platform.pathSeparator}downloads';
+          },
+        );
 
+        expect(called, isTrue, reason: 'десктопная ветка не была достигнута');
+        expect(dir, isNotNull);
+        expect(dir, contains('downloads'));
+      } finally {
+        debugDefaultTargetPlatformOverride = previous;
+      }
+    });
+
+    test('path_provider вернул null — понятный null без исключения', () async {
+      final previous = debugDefaultTargetPlatformOverride;
+      try {
+        debugDefaultTargetPlatformOverride = TargetPlatform.linux;
+        final dir = await apkCacheDirectory(
+          desktopDirectory: () async => null,
+        );
+        expect(dir, isNull);
+      } finally {
+        debugDefaultTargetPlatformOverride = previous;
+      }
+    });
+
+    test('исключение path_provider не пробрасывается наружу', () async {
       final previous = debugDefaultTargetPlatformOverride;
       try {
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
-        final dir = await apkCacheDirectory();
-        // Ключевое: не null. Раньше десктоп отсёквдался и получал null.
-        expect(dir, isNotNull);
+        final dir = await apkCacheDirectory(
+          desktopDirectory: () => throw MissingPluginException(),
+        );
+        expect(dir, isNull);
       } finally {
         debugDefaultTargetPlatformOverride = previous;
       }

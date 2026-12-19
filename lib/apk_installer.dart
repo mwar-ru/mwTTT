@@ -138,7 +138,12 @@ bool get installSupported => !kIsWeb && Platform.isAndroid;
 ///   просто кладётся на диск и открывается проводником. Раньше эта ветка
 ///   возвращала null (проверка `installSupported` отсёквала десктоп), и
 ///   кнопка «Скачать» на десктопе писала «не удалось определить папку».
-Future<String?> apkCacheDirectory() async {
+///
+/// [desktopDirectory] — хук для тестов: подменяет вызов path_provider.
+/// В проде не передаётся.
+Future<String?> apkCacheDirectory({
+  Future<String?> Function()? desktopDirectory,
+}) async {
   // Android идёт нативным каналом: там FileProvider требует именно cacheDir.
   if (!kIsWeb && Platform.isAndroid) {
     try {
@@ -159,18 +164,26 @@ Future<String?> apkCacheDirectory() async {
 
   // Десктоп: каталог загрузок, иначе временный каталог приложения.
   try {
-    final downloads = await getDownloadsDirectory();
-    if (downloads != null) {
-      AppLog.stage('apk: каталог загрузок — ${downloads.path}');
-      return downloads.path;
+    final directory = desktopDirectory ?? _desktopDownloadDirectory;
+    final path = await directory();
+    if (path != null && path.isNotEmpty) {
+      AppLog.stage('apk: каталог для файла — $path');
+      return path;
     }
-    final temp = await getTemporaryDirectory();
-    AppLog.stage('apk: каталог загрузок недоступен, беру временный — ${temp.path}');
-    return temp.path;
+    AppLog.warn('apk: path_provider не вернул каталог');
+    return null;
   } catch (error) {
     AppLog.error('apk: не удалось определить каталог для файла', error);
     return null;
   }
+}
+
+/// Каталог загрузок пользователя через path_provider, с откатом на временный.
+Future<String?> _desktopDownloadDirectory() async {
+  final downloads = await getDownloadsDirectory();
+  if (downloads != null) return downloads.path;
+  final temp = await getTemporaryDirectory();
+  return temp.path;
 }
 
 /// Путь файла скачанного APK в каталоге кэша приложения.
