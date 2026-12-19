@@ -80,6 +80,9 @@ class PluginGamepadSource implements GamepadSource {
   /// Счётчик нормализованных событий: видно, доходит ли поток до UI.
   int _normalizedEventCount = 0;
 
+  /// Диагностика плагина выполнена (один раз за запуск).
+  bool _diagnosed = false;
+
   /// Подписка на сырые события — для диагностики «события не доходят».
   StreamSubscription<gp.GamepadEvent>? _rawSub;
 
@@ -113,12 +116,29 @@ class PluginGamepadSource implements GamepadSource {
     }
   }
 
+  /// Одноразовая диагностика нативной части плагина.
+  ///
+  /// Нужна, чтобы отличить «плагин не загружен» от «устройство не видно»:
+  /// при пустом list() это два разных диагноза и чинятся они по-разному.
+  /// Выполняется один раз, а не на каждом опросе.
+  void _diagnosePluginOnce() {
+    if (_diagnosed) return;
+    _diagnosed = true;
+    try {
+      AppLog.stage('gamepad: normalizer = ${gp.Gamepads.normalizer}');
+      AppLog.stage('gamepad: Gamepads.events подписка возможна');
+    } catch (error) {
+      AppLog.warn('gamepad: диагностика плагина не удалась ($error)');
+    }
+  }
+
   @override
   Future<void> prime({bool focused = true}) async {
     _focused = focused;
     _primeCalls++;
     try {
       AppLog.trace('gamepad: prime() #$_primeCalls, фокус окна: $_focused');
+      _diagnosePluginOnce();
       final pads = await gp.Gamepads.list();
       AppLog.trace('gamepad: list() вернул ${pads.length} контроллер(ов)');
       for (final pad in pads) {
@@ -229,7 +249,6 @@ class PluginGamepadSource implements GamepadSource {
     if (_rawSub != null) return;
     try {
       AppLog.stage('gamepad: подписка на Gamepads.events (сырые)');
-      AppLog.stage('gamepad: normalizer = ${gp.Gamepads.normalizer}');
       _rawSub = gp.Gamepads.events.listen(
         (event) {
           _rawEventCount++;

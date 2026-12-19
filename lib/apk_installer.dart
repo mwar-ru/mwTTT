@@ -123,6 +123,13 @@ Future<InstallResult> _openViaChannel(String path) async {
 /// Можно ли запускать установку на текущей платформе.
 bool get installSupported => !kIsWeb && Platform.isAndroid;
 
+/// Можно ли применить автообновление на текущей платформе.
+///
+/// Десктоп обновляется помощником (см. desktop_updater.dart), Android —
+/// системным установщиком пакетов. Временный каталог нужен обеим веткам.
+bool get desktopUpdateSupported =>
+    !kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS);
+
 /// Каталог, в котором хранится скачанный файл обновления.
 ///
 /// Платформы различаются принципиально:

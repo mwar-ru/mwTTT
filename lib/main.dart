@@ -13,6 +13,7 @@ import 'gamepad_source.dart';
 import 'apk_downloader.dart';
 import 'apk_installer.dart';
 import 'bundle_check.dart';
+import 'desktop_updater.dart';
 import 'logger.dart';
 import 'sound.dart';
 import 'updater.dart';
@@ -552,7 +553,81 @@ class _HomePageState extends State<HomePage> {
     // попросит разрешение на установку из источника, если его не выдано.
     if (path != null && installSupported) {
       await _runInstall(path);
+      return;
     }
+
+    // Десктоп: файл уже лежит во временном каталоге, дальше нужно только
+    // подтвердить запуск помощника — сам себя подменить процесс не может.
+    if (path != null && desktopUpdateSupported) {
+      setState(() {
+        _download = DownloadProgress(
+          path: path,
+          received: _download.received,
+          total: _download.total,
+        );
+      });
+    }
+  }
+
+  /// Подготовить и запустить помощник автообновления на десктопе.
+  ///
+  /// Помощник ждёт выхода приложения, распаковывает архив поверх каталога
+  /// с EXE и перезапускает новую версию. До подтверждения ничего не
+  /// запускается: файл остаётся во временных файлах.
+  Future<void> _applyDesktopUpdate(String path) async {
+    final appDirectory = AppLog.executableDirectory;
+    if (appDirectory == null || appDirectory.isEmpty) {
+      AppLog.warn('обновление: каталог приложения не определён');
+      if (!mounted) return;
+      setState(() {
+        _download = const DownloadProgress(
+          error: 'не удалось определить папку с приложением',
+        );
+      });
+      return;
+    }
+
+    final isWindows = Platform.isWindows;
+    final isLinux = Platform.isLinux;
+    final prepared = await writeApplyScript(
+      archivePath: path,
+      appDirectory: appDirectory,
+      isWindows: isWindows,
+      isLinux: isLinux,
+    );
+    if (!prepared.ok || prepared.scriptPath == null) {
+      if (!mounted) return;
+      setState(() {
+        _download = DownloadProgress(
+          error: prepared.message ?? 'обновление не подготовлено',
+          path: path,
+        );
+      });
+      return;
+    }
+
+    final started = launchApplyScript(prepared.scriptPath!);
+    AppLog.stage(
+      'обновление: помощник запущен=$started (${prepared.scriptPath})',
+    );
+    if (!started) {
+      cleanupStaging(appDirectory);
+      if (!mounted) return;
+      setState(() {
+        _download = const DownloadProgress(
+          error: 'не удалось запустить помощник обновления',
+        );
+      });
+      return;
+    }
+
+    if (!mounted) return;
+    // Помощник дождётся выхода и подменит файлы: приложение завершается
+    // само, поэтому UI больше не обновляем.
+    unawaited(Future<void>.delayed(
+      const Duration(milliseconds: 400),
+      () => exit(0),
+    ));
   }
 
   /// Отменить скачивание.
@@ -848,6 +923,7 @@ class _HomePageState extends State<HomePage> {
                         download: _startDownload,
                         cancel: _cancelDownload,
                         install: _runInstall,
+                        applyDesktop: _applyDesktopUpdate,
                         progress: _download,
                         downloadedPath: _downloadedPath,
                       ),
@@ -924,6 +1000,7 @@ class _UpdateBanner extends StatefulWidget {
     required this.download,
     required this.cancel,
     required this.install,
+    required this.applyDesktop,
     required this.progress,
     required this.downloadedPath,
   });
@@ -933,6 +1010,9 @@ class _UpdateBanner extends StatefulWidget {
   final VoidCallback download;
   final VoidCallback cancel;
   final void Function(String path) install;
+
+  /// Десктоп: запустить помощник и заменить файлы новой версией.
+  final void Function(String path) applyDesktop;
   final DownloadProgress progress;
   final String? downloadedPath;
 
@@ -1009,6 +1089,14 @@ class _UpdateBannerState extends State<_UpdateBanner> {
                     key: const Key('update-install'),
                     onPressed: () => widget.install(path),
                     child: const Text('Установить'),
+                  )
+                else if (path != null && desktopUpdateSupported)
+                  TextButton(
+                    key: const Key('update-apply-desktop'),
+                    // Помощник подменит файлы и перезапустит приложение:
+                    // подтверждение обязательно, тихой замены не бывает.
+                    onPressed: () => widget.applyDesktop(path),
+                    child: const Text('Установить и перезапустить'),
                   )
                 else
                   TextButton(
