@@ -559,6 +559,10 @@ jobs:
     permissions:
       contents: write
     steps:
+      # Checkout нужен для tools/release_body.py и CHANGELOG.md — без него
+      # скрипт генерации тела релиза недоступен (Errno 2 в логе 0.7.2).
+      - uses: actions/checkout@v4
+
       # Скачивание нефатально: если какая-то платформа упала (например,
       # 429 от Maven Central на Android), релиз всё равно выйдет с тем,
       # что удалось собрать. Проверяем наличие каждого файла отдельным
