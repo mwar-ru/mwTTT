@@ -38,8 +38,13 @@ const int kApplyWaitSeconds = 40;
 /// Значение в одинарных кавычках для PowerShell (`'` удваивается).
 String psQuote(String value) => "'${value.replaceAll("'", "''")}'";
 
-/// Значение в одинарных кавычках для POSIX-shell (`'` кодируется как '\\'').
-String shQuote(String value) => "'${value.replaceAll("'", r"'\\''")}'";
+/// Значение в одинарных кавычках для POSIX-shell.
+///
+/// В одинарных кавычках escape-последовательностей нет: кавычка кодируется
+/// закрытием, экранированной кавычкой и открытием заново (один backslash).
+///
+/// Историческая запись: `'` кодируется как '\\'').
+String shQuote(String value) => "'${value.replaceAll("'", r"'\''")}'";
 
 /// Скрипт-помощник для Windows (PowerShell).
 ///
