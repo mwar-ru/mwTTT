@@ -89,6 +89,31 @@ class PluginGamepadSource implements GamepadSource {
   /// Полагаемся на onConnected/onDisconnected после первого успеха.
   bool _foundPads = false;
 
+  /// Время последнего принятого события (в мс от DateTime.now()).
+  ///
+  /// Нужно для watchdog'а: на Windows нативный слушатель Windows.Gaming.Input
+  /// умирает после первого события (лог 0.6.8–0.7.3: одно сырое событие и
+  /// тишина). По молчанию потока мы отличаем «игрок не трогает контроллер»
+  /// от «поток умер», хотя надёжнее всегда держать активный слушатель.
+  int? _lastEventMs;
+
+  /// Порог молчания потока, после которого контроллер пересоздаётся.
+  ///
+  /// Windows.Gaming.Input не отправляет событий, пока контроллер в покое
+  /// (исключение — периодический дрейф осей, как leftThumbstickX=0.0196 в
+  /// логе 0.7.3). 10 с — заведомо больше любого реального простоя игрока,
+  /// поэтому пересоздание не сработает на живом контроллере зря.
+  static const int _streamSilenceMs = 10000;
+
+  /// Сколько раз подряд пересоздавались контроллеры по watchdog'у.
+  ///
+  /// Ограничитель нужен, чтобы при по-настоящему мёртвом устройстве не
+  /// зациклить list() каждые 2 с (это и убивало поток в 0.7.0).
+  int _respawnCount = 0;
+
+  /// Максимум пересозданий: дальше поток считается невосстановимым.
+  static const int _maxRespawns = 3;
+
   /// Производитель последнего найденного контроллера (USB VID).
   ///
   /// [gp.GamepadConnectionEvent] не несёт vendorId, а раскладка подсказок
@@ -103,8 +128,18 @@ class PluginGamepadSource implements GamepadSource {
       _statusController ??= StreamController<GamepadStatus>.broadcast();
 
   @override
-  Stream<GamepadInputKind> get inputs =>
-      _inputs ??= gp.Gamepads.normalizedEvents.map(_normalize);
+  Stream<GamepadInputKind> get inputs => _inputs ??= _bindNormalized();
+
+  /// Подписка на нормализованные события с учётом таймера молчания.
+  ///
+  /// [gp.Gamepads.normalizedEvents] — ленивый поток: нативная часть
+  /// включается только когда есть активный подписчик. Поэтому нормализацию
+  /// нужно задать ДО первой подписки (см. [_diagnosePluginOnce]), иначе
+  /// поток закеширует нормализатор по умолчанию и события не дойдут.
+  Stream<GamepadInputKind> _bindNormalized() {
+    _diagnosePluginOnce();
+    return gp.Gamepads.normalizedEvents.map(_normalize);
+  }
 
   @override
   Stream<GamepadStatus> get status {
@@ -168,10 +203,36 @@ class PluginGamepadSource implements GamepadSource {
       // gp.Gamepads.list() создаёт НОВЫЕ GamepadController каждый раз,
       // и каждый при создании подписывается на нативные события.
       // Старые подписки конфликтуют, убивая поток событий после первого.
-      // Полагаемся на onConnected/onDisconnected после первого успеха.
+      //
+      // Но «не перепрашивать» не значит «никогда»: нативный слушатель
+      // Windows.Gaming.Input умирает после первого события (логи 0.6.8–0.7.3:
+      // одно сырое событие и полная тишина). Поэтому здесь работает
+      // watchdog по молчанию потока: если событий не было дольше
+      // [_streamSilenceMs], пересоздаём контроллеры — единственный способ
+      // вернуть живой поток событий.
       if (_foundPads) {
-        AppLog.trace('gamepad: prime() пропущен (контроллеры уже найдены)');
-        return;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        final last = _lastEventMs;
+        // Нет ни одного события ни разу — поток не завёлся вовсе.
+        // Есть события, но давно — поток умер после них.
+        final silent = last == null || now - last > _streamSilenceMs;
+        if (!silent) {
+          AppLog.trace('gamepad: prime() пропущен (поток событий жив)');
+          return;
+        }
+        if (_respawnCount >= _maxRespawns) {
+          AppLog.warn(
+            'gamepad: поток событий молчит >${_streamSilenceMs}ms, '
+            'пересозданий уже $_respawnCount — больше не трогаем',
+          );
+          return;
+        }
+        _respawnCount++;
+        AppLog.warn(
+          'gamepad: поток событий молчит >${_streamSilenceMs}ms '
+          '($_respawnCount/$_maxRespawns) — пересоздаём контроллеры',
+        );
+        _foundPads = false;
       }
 
       final pads = await gp.Gamepads.list();
@@ -191,9 +252,17 @@ class PluginGamepadSource implements GamepadSource {
       // чем мёртвый геймпад): освобождаем только в dispose() при остановке.
       //
       // Запоминаем найденные контроллеры, чтобы dispose() мог их освободить.
-      // Прошлые опросы не диспоуним — только добавляем новых.
+      //
+      // Сравнение по id: при пересоздании watchdog'ом list() возвращает те
+      // же id, и старую запись нужно ЗАМЕНИТЬ, а не пропустить. Иначе
+      // новый контроллер не попадёт в _knownPads, dispose() его не найдёт,
+      // и подписка на нативные события утечёт вместе с объектом.
       for (final pad in pads) {
-        if (!_knownPads.any((old) => old.id == pad.id)) {
+        final index = _knownPads.indexWhere((old) => old.id == pad.id);
+        if (index >= 0) {
+          // Тот же id: заменяем ссылку на свежий контроллер.
+          _knownPads[index] = pad;
+        } else {
           _knownPads.add(pad);
         }
       }
@@ -212,7 +281,9 @@ class PluginGamepadSource implements GamepadSource {
         _publish(
           GamepadStatus(
             note: focused
-                ? 'list() не нашёл устройств (плагин их не видит)'
+                ? 'list() не нашёл устройств (Windows.Gaming.Input не видит '
+                    'контроллер: для DualSense по USB нужен Steam Input, '
+                    'DS4Windows или reWASD)'
                 : 'окно не в фокусе — устройства не видны',
           ),
         );
@@ -318,6 +389,9 @@ class PluginGamepadSource implements GamepadSource {
       _rawSub = gp.Gamepads.events.listen(
         (event) {
           _rawEventCount++;
+          // Поток жив: сбрасываем watchdog молчания, чтобы контроллер не
+          // пересоздали, пока игрок действительно что-то нажимает.
+          _lastEventMs = DateTime.now().millisecondsSinceEpoch;
           // ПЕРВОЕ событие любого типа — главный сигнал, что поток жив.
           // Дальше только не-нулевые кнопки: оси при удержании стика идут
           // тысячами в секунду и забиют файл.
@@ -355,6 +429,9 @@ class PluginGamepadSource implements GamepadSource {
   /// Нормализовное событие плагина -> нейтральный [GamepadInputKind].
   GamepadInputKind _normalize(gp.NormalizedGamepadEvent event) {
     _normalizedEventCount++;
+    // Нормализованное событие — тоже признак живого потока: сбрасываем
+    // watchdog молчания.
+    _lastEventMs = DateTime.now().millisecondsSinceEpoch;
     final button = event.button?.name;
     // ПЕРВОЕ нормализованное событие — главный сигнал, что поток доходит
     // до UI. Дальше только кнопки; оси при удержании стика — тысячи в секунду.
