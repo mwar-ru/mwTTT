@@ -174,5 +174,92 @@ void main() {
         'https://api.github.com/repos/mwar-ru/mwTTT/releases/latest',
       );
     });
+
+    test('список релизов доступен для выбора самого свежего', () {
+      // Лог 0.7.4: /releases/latest отдаёт v0.7.4, хотя v0.7.5 существует —
+      // флаг latest=true не переключается на незадолго созданный тег.
+      // Поэтому выбор идёт по /releases со списком всех тегов.
+      expect(
+        kReleasesListUri.toString(),
+        'https://api.github.com/repos/mwar-ru/mwTTT/releases',
+      );
+    });
+  });
+
+  group('выбор самого свежего релиза из списка', () {
+    /// Упрощённое представление ответа GitHub: нужен только tag_name и
+    /// флаги draft/prerelease.
+    Map<String, dynamic> release(
+      String tag, {
+      bool draft = false,
+      bool prerelease = false,
+    }) {
+      return <String, dynamic>{
+        'tag_name': tag,
+        'draft': draft,
+        'prerelease': prerelease,
+      };
+    }
+
+    test('сценарий из лога 0.7.4: список содержит v0.7.4 и v0.7.5', () {
+      // GitHub вернул v0.7.4 как latest, хотя v0.7.5 существует.
+      // Выбор должен пасть на v0.7.5 как максимум по semver.
+      final releases = <dynamic>[
+        release('v0.7.4'),
+        release('v0.7.5'),
+      ];
+
+      final index = pickNewestReleaseIndex(releases);
+      expect(index, 1, reason: 'v0.7.5 новее v0.7.4 и должен победить');
+      expect(versionFromTag(releases[index]['tag_name'] as String), '0.7.5');
+    });
+
+    test('порядок элементов в списке не влияет на результат', () {
+      // GitHub отдаёт список в порядке создания (новые первыми),
+      // но функция обязана выбирать максимум, а не первый элемент.
+      final olderFirst = <dynamic>[release('v0.7.4'), release('v0.7.5')];
+      final newerFirst = <dynamic>[release('v0.7.5'), release('v0.7.4')];
+
+      expect(pickNewestReleaseIndex(olderFirst), 1);
+      expect(pickNewestReleaseIndex(newerFirst), 0);
+    });
+
+    test('draft и prerelease пропускаются', () {
+      final releases = <dynamic>[
+        release('v0.7.5'),
+        release('v0.8.0-beta', prerelease: true),
+        release('v0.9.0', draft: true),
+      ];
+
+      // v0.8.0 и v0.9.0 новее, но это prerelease/draft — их берём мимо.
+      expect(pickNewestReleaseIndex(releases), 0);
+      expect(versionFromTag(releases[0]['tag_name'] as String), '0.7.5');
+    });
+
+    test('теги, не похожие на версию, игнорируются', () {
+      final releases = <dynamic>[
+        release('nightly'),
+        release('release-2'),
+        release('v0.7.5'),
+      ];
+
+      expect(pickNewestReleaseIndex(releases), 2);
+    });
+
+    test('null и пустой список — null', () {
+      expect(pickNewestReleaseIndex(null), isNull);
+      expect(pickNewestReleaseIndex(<dynamic>[]), isNull);
+      expect(pickNewestReleaseIndex(<dynamic>[release('beta')]), isNull);
+    });
+
+    test('минорный разряд важнее патча', () {
+      final releases = <dynamic>[release('v0.7.9'), release('v0.8.1')];
+      expect(pickNewestReleaseIndex(releases), 1);
+    });
+
+    test('build-суффикс не мешает сравнению', () {
+      final releases = <dynamic>[release('v0.7.5+31'), release('v0.7.4+30')];
+      expect(pickNewestReleaseIndex(releases), 0);
+    });
   });
 }

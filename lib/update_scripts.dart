@@ -64,6 +64,11 @@ $exe = <EXE>
 $app = <APP>
 $zip = <ZIP>
 $deadline = (Get-Date).AddSeconds(<WAIT>)
+# Лог кладём в каталог приложения, а не в $env:TEMP с GUID-именем: путь в
+# TEMP пользователь не найдёт, и сценарий «закрылось, но не установилось»
+# остался бы без объяснения. Рядом с EXE лог всегда можно открыть глазами.
+$log = Join-Path $app 'mwttt-update.log'
+"старт $(Get-Date -Format o)" | Out-File -FilePath $log -Encoding utf8
 # Глобальный ErrorActionPreference тут не нужен: он подавил бы ошибку
 # распаковки и переноса файлов, и обновление выглядело бы успешным при
 # битом бандле. Исключение в цикле ожидания штатное — EXE ещё держится
@@ -82,12 +87,8 @@ Start-Sleep -Milliseconds 800
 # распаковывается в папку-контейнер. Берём содержимое этой папки: иначе
 # EXE оказался бы на уровень глубже и запуск упал бы.
 $stage = Join-Path $env:TEMP ('mwttt-unpack-' + [guid]::NewGuid().ToString('N'))
-# Лог кладём рядом со скриптом, а не в $stage: каталог распаковки
-# создаётся только внутри Expand-Archive, и до этого момента путь в него
-# не записывался бы. Плюс $stage удаляется при успехе — лог уехал бы вместе
-# с ним, и причину сбоя не удалось бы прочитать.
-$log = Join-Path $env:TEMP ('mwttt-apply-' + [guid]::NewGuid().ToString('N') + '.log')
 try {
+    "распаковка $zip -> $stage" | Out-File -FilePath $log -Append -Encoding utf8
     Expand-Archive -LiteralPath $zip -DestinationPath $stage -ErrorAction Stop
     $inner = Get-ChildItem -LiteralPath $stage -Directory | Select-Object -First 1
     $source = if ($inner) { $inner.FullName } else { $stage }
@@ -95,20 +96,34 @@ try {
     # система, перенос обрывается на середине и бандл остаётся неполным
     # (следующий запуск даёт пустое окно). robocopy переносит каталог
     # целиком и перебирает заблокированные файлы на повторных попытках.
+    "robocopy $source -> $app" | Out-File -FilePath $log -Append -Encoding utf8
     $rc = Start-Process -FilePath robocopy -ArgumentList @($source, $app, '/E', '/R:3', '/W:2', '/NFL', '/NDL', '/NJH', '/NP') -Wait -PassThru -NoNewWindow
     # robocopy возвращает коды 0-7 при успехе, 8+ — ошибки.
     if ($rc.ExitCode -ge 8) {
-        "robocopy failed: exit=$($rc.ExitCode)" | Out-File -FilePath $log -Encoding utf8
+        "robocopy failed: exit=$($rc.ExitCode)" | Out-File -FilePath $log -Append -Encoding utf8
         exit 1
     }
     Remove-Item -LiteralPath $stage -Recurse -Force -ErrorAction SilentlyContinue
-    Start-Process -FilePath $exe
+    # Перезапуск из каталога приложения: без -WorkingDirectory новая
+    # версия стартовала бы с чужим CWD и часть относительных путей сломалась
+    # бы. Проверяем, что EXE реально на месте перед запуском.
+    if (-not (Test-Path -LiteralPath $exe)) {
+        "EXE не найден после обновления: $exe" | Out-File -FilePath $log -Append -Encoding utf8
+        exit 1
+    }
+    "запуск $exe" | Out-File -FilePath $log -Append -Encoding utf8
+    Start-Process -FilePath $exe -WorkingDirectory $app
     Start-Sleep -Seconds 2
+    # Самоочистка: PowerShell держит свой .ps1 открытым, поэтому $here
+    # (каталог со скриптом) напрямую не удалить. Делегируем удаление cmd,
+    # который отработает уже после выхода PowerShell.
     $here = Split-Path -Parent $MyInvocation.MyCommand.Path
-    Remove-Item -LiteralPath $here -Recurse -Force -ErrorAction SilentlyContinue
-} catch {
+    "очистка $here" | Out-File -FilePath $log -Append -Encoding utf8
+    Start-Process -FilePath cmd.exe -ArgumentList '/c', "rmdir /s /q `"$here`"" -WindowStyle Hidden
+}
+catch {
     # Ошибку не проглатываем: битый бандл хуже, чем незавершённое обновление.
-    $_ | Out-String | Out-File -FilePath $log -Encoding utf8
+    $_ | Out-String | Out-File -FilePath $log -Append -Encoding utf8
     exit 1
 }
 '''

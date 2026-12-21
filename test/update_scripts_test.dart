@@ -72,14 +72,42 @@ void main() {
         appDirectory: appDir,
       );
 
-      // Лог пишется в %TEMP, а не в каталог распаковки: тот удаляется при
-      // успехе, и причину сбоя иначе не прочитать.
-      expect(script, contains('mwttt-apply-'));
+      // Лог пишется в каталог приложения рядом с EXE, а не в %TEMP с
+      // GUID-именем: путь в TEMP пользователь не найдёт, и сценарий
+      // «закрылось, но не установилось» остался бы без объяснения.
+      expect(script, contains('mwttt-update.log'));
+      expect(script, contains(r'Join-Path $app'));
       // Raw-строка: $log в Dart без экранирования стал бы интерполяцией.
       expect(script, contains(r'Out-File -FilePath $log'));
       expect(script, contains('exit 1'));
       // Глобальный SilentlyContinue подавил бы ошибку распаковки.
       expect(script, isNot(contains(r'$ErrorActionPreference')));
+    });
+
+    test('перезапускает EXE из каталога приложения', () {
+      // Без -WorkingDirectory новая версия стартовала бы с чужим CWD
+      // (например, C:\Windows\System32) и относительные пути бы сломались.
+      final script = windowsApplyScript(
+        archivePath: archive,
+        appDirectory: appDir,
+      );
+
+      expect(script, contains('Start-Process -FilePath $exe -WorkingDirectory $app'));
+      // Перед запуском проверяем, что EXE реально на месте после robocopy.
+      expect(script, contains('Test-Path -LiteralPath $exe'));
+    });
+
+    test('самоочистка через cmd, а не прямым удалением рабочего каталога', () {
+      // PowerShell держит свой .ps1 открытым, поэтому $here (каталог со
+      // скриптом) через Remove-Item не удалить — временные файлы копились.
+      // Удаление делегируется cmd, который отработает после выхода PS.
+      final script = windowsApplyScript(
+        archivePath: archive,
+        appDirectory: appDir,
+      );
+
+      expect(script, contains('cmd.exe'));
+      expect(script, contains('rmdir /s /q'));
     });
 
     test('вычищает временный каталог вместе с собой', () {

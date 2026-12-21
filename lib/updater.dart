@@ -31,11 +31,25 @@ export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.7.5';
+const String kAppVersion = '0.7.6';
 
 /// API-адрес последнего релиза репозитория.
+///
+/// Используется только как запасной вариант: [kReleasesListUri] надёжнее,
+/// потому что GitHub помечает `latest=true` одному релизу и это не всегда
+/// самый новый тег (см. [pickNewestRelease]).
 final Uri kLatestReleaseUri = Uri.parse(
   'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases/latest',
+);
+
+/// API-адрес списка релизов репозитория (без привязки к флагу latest).
+///
+/// Этот endpoint отдаёт все не draft/pre-release релизы, поэтому по нему мы
+/// выбираем действительно самый свежий тег по версии, а не полагаемся на флаг
+/// `latest`, который GitHub выставляет одному релизу и не переключает при
+/// добавлении более нового тега незадолго до этого.
+final Uri kReleasesListUri = Uri.parse(
+  'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases',
 );
 
 /// Проверять обновления на всех платформах, кроме веба.
@@ -168,6 +182,36 @@ bool isUpdateAvailable({
   return compareVersions(latest, currentVersion) > 0;
 }
 
+/// Индекс самого свежего релиза в ответе GitHub `/releases` или null.
+///
+/// Почему не `/releases/latest`: GitHub помечает `latest=true` ровно одному
+/// релизу и НЕ переключает этот флаг на более новый тег, если два релиза
+/// созданы близко по времени (лог 0.7.4: API отдаёт v0.7.4, хотя v0.7.5 уже
+/// существует). Поэтому берём весь список и выбираем максимум по semver сами.
+///
+/// Пропускаются draft- и prerelease-релизы, а также теги, не похожие на
+/// версию ([versionFromTag] вернул null). Элементы, не являющиеся Map,
+/// игнорируются. Чистая функция — принимает уже декодированный JSON.
+int? pickNewestReleaseIndex(List<dynamic>? releases) {
+  if (releases == null) return null;
+  int? bestIndex;
+  String? bestVersion;
+  for (var i = 0; i < releases.length; i++) {
+    final release = releases[i];
+    if (release is! Map) continue;
+    // Черновик или пре-релиз — не предлагаем как обновление.
+    if (release['draft'] == true) continue;
+    if (release['prerelease'] == true) continue;
+    final version = versionFromTag(release['tag_name'] as String?);
+    if (version == null) continue;
+    if (bestVersion == null || compareVersions(version, bestVersion) > 0) {
+      bestVersion = version;
+      bestIndex = i;
+    }
+  }
+  return bestIndex;
+}
+
 /// Разрешённые хосты ссылок на релизы.
 const Set<String> kAllowedReleaseHosts = <String>{
   'github.com',
@@ -241,10 +285,38 @@ class GithubUpdateChecker implements UpdateChecker {
 
   @override
   Future<ReleaseInfo?> check() async {
+    // Тянем /releases (весь список), а не /releases/latest: GitHub помечает
+    // latest=true одному релизу и не переключает флаг на более новый тег,
+    // если теги созданы близко по времени (лог 0.7.4: отдаёт v0.7.4 вместо
+    // v0.7.5). Из списка сами выбираем максимум по semver через
+    // [pickNewestReleaseIndex]. Если /releases недоступен — падаем на /latest.
+    final release = await _fetchNewest();
+    if (release != null) return release;
+    return _fetchLatestFallback();
+  }
+
+  /// Самый свежий релиз из `/releases` или null.
+  Future<ReleaseInfo?> _fetchNewest() async {
+    final body = await _getJsonBody(kReleasesListUri);
+    if (body == null) return null;
+    final index = pickNewestReleaseIndex(body);
+    if (index == null) return null;
+    return _releaseInfoFrom(body[index]);
+  }
+
+  /// Запасной путь через `/releases/latest`, если `/releases` не отдал ответ.
+  Future<ReleaseInfo?> _fetchLatestFallback() async {
+    final decoded = await _getJsonBody(kLatestReleaseUri);
+    if (decoded is! Map) return null;
+    return _releaseInfoFrom(decoded);
+  }
+
+  /// GET с JSON-заголовками; тело как List или Map либо null при любой ошибке.
+  Future<dynamic> _getJsonBody(Uri uri) async {
     http.Response? response;
     try {
       response = await _client.get(
-        kLatestReleaseUri,
+        uri,
         headers: const <String, String>{
           'Accept': 'application/vnd.github+json',
           // GitHub требует User-Agent и без него отдаёт 403.
@@ -255,29 +327,29 @@ class GithubUpdateChecker implements UpdateChecker {
       // Сети может не быть вовсе — молча возвращаемся к игре.
       return null;
     }
-
     if (response.statusCode != 200) return null;
-
-    final dynamic decoded;
     try {
-      decoded = jsonDecode(response.body);
+      return jsonDecode(response.body);
     } catch (_) {
-      // Ответ не JSON (прокси, страница ошибки) — обновлений не предлагаём.
+      // Ответ не JSON (прокси, страница ошибки).
       return null;
     }
-    if (decoded is! Map) return null;
+  }
 
-    final tag = decoded['tag_name'];
+  /// [ReleaseInfo] из одного элемента ответа API или null, если он не годится.
+  ReleaseInfo? _releaseInfoFrom(dynamic release) {
+    if (release is! Map) return null;
+    final tag = release['tag_name'];
     if (tag is! String) return null;
 
-    final htmlUrl = decoded['html_url'];
+    final htmlUrl = release['html_url'];
     final url = htmlUrl is String ? htmlUrl : releasePageUrl;
     // Ссылку из ответа API всё равно проверяем перед показом.
     if (!isSafeReleaseUrl(url)) return null;
 
     // Прямая ссылка на артефакт для текущей платформы: без неё «Скачать»
     // открывало браузер, а не само приложение.
-    final assets = decoded['assets'] as List<dynamic>?;
+    final assets = release['assets'] as List<dynamic>?;
     final assetName = updateAssetForPlatform(platform ?? defaultTargetPlatform);
     var assetUrl = assetName == null ? null : assetUrlByName(assets, assetName);
     // Ссылка на файл уходит в HTTP-запрос: чужой https не принимаем.
