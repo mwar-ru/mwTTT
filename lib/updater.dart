@@ -37,7 +37,7 @@ const String kAppVersion = '0.7.6';
 ///
 /// Используется только как запасной вариант: [kReleasesListUri] надёжнее,
 /// потому что GitHub помечает `latest=true` одному релизу и это не всегда
-/// самый новый тег (см. [pickNewestRelease]).
+/// самый новый тег (см. [pickNewestReleaseIndex]).
 final Uri kLatestReleaseUri = Uri.parse(
   'https://api.github.com/repos/$kRepoOwner/$kRepoName/releases/latest',
 );
