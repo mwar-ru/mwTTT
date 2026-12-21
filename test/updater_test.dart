@@ -210,8 +210,8 @@ void main() {
       ];
 
       final index = pickNewestReleaseIndex(releases);
-      expect(index, 1, reason: 'v0.7.5 новее v0.7.4 и должен победить');
-      expect(versionFromTag(releases[index]['tag_name'] as String), '0.7.5');
+      expect(index, isNotNull, reason: 'v0.7.5 новее v0.7.4 и должен победить');
+      expect(versionFromTag(releases[index!]['tag_name'] as String), '0.7.5');
     });
 
     test('порядок элементов в списке не влияет на результат', () {
