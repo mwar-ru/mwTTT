@@ -89,6 +89,13 @@ class PluginGamepadSource implements GamepadSource {
   /// Полагаемся на onConnected/onDisconnected после первого успеха.
   bool _foundPads = false;
 
+  /// Производитель последнего найденного контроллера (USB VID).
+  ///
+  /// [gp.GamepadConnectionEvent] не несёт vendorId, а раскладка подсказок
+  /// выводится именно из него: без запоминания каждое событие подключения
+  /// сбрасывало PlayStation-раскладку обратно на Xbox.
+  int? _knownVendorId;
+
   /// Подписка на сырые события — для диагностики «события не доходят».
   StreamSubscription<gp.GamepadEvent>? _rawSub;
 
@@ -216,6 +223,9 @@ class PluginGamepadSource implements GamepadSource {
       _foundPads = true;
       final first = pads.first;
       final name = first.name;
+      // Производитель узнаётся только из list(): события подключения его не
+      // несут, а без него подсказки всегда рисуются Xbox-раскладкой.
+      _knownVendorId = first.vendorId;
       AppLog.stage('gamepad: list() НАШЁЛ ${pads.length} -> "$name"');
       _publish(GamepadStatus(
         connected: true,
@@ -252,24 +262,41 @@ class PluginGamepadSource implements GamepadSource {
           AppLog.stage(
             'gamepad: ${event.type.name} ${event.name} (${event.gamepadId})',
           );
+          final connected =
+              event.type == gp.GamepadConnectionEventType.connected;
+          if (!connected) {
+            _knownVendorId = null;
+            _foundPads = false;
+          }
+          // Событие подключения не несёт производителя, а раскладка
+          // подсказок (Xbox/PlayStation) выводится именно из vendorId.
+          // Без подстановки последнего известного значения DualSense
+          // терял PlayStation-раскладку на каждом событии подключения.
           _publish(
             GamepadStatus(
-              connected:
-                  event.type == gp.GamepadConnectionEventType.connected,
+              connected: connected,
               name: event.name,
+              vendorId: connected ? _knownVendorId : null,
             ),
           );
         },
         onError: (error) => AppLog.error('gamepad: ошибка connectionEvents', error),
       );
       // onConnected/onDisconnected — отдельные потоки: на Windows могут
-      // срабатывать, даже если connectionEvents молчит.
+      // срабатывать, даже если connectionEvents молчит. Отключение
+      // обязательно гасит статус: иначе UI навсегда оставался бы
+      // «геймпад подключён» после физического отключения.
       gp.Gamepads.onConnected.listen(
         (event) => AppLog.stage('gamepad: onConnected ${event.name}'),
         onError: (error) => AppLog.error('gamepad: ошибка onConnected', error),
       );
       gp.Gamepads.onDisconnected.listen(
-        (event) => AppLog.stage('gamepad: onDisconnected ${event.name}'),
+        (event) {
+          AppLog.stage('gamepad: onDisconnected ${event.name}');
+          _knownVendorId = null;
+          _foundPads = false;
+          _publish(const GamepadStatus());
+        },
         onError: (error) => AppLog.error('gamepad: ошибка onDisconnected', error),
       );
     } catch (error) {

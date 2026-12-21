@@ -404,11 +404,21 @@ class _HomePageState extends State<HomePage> {
   /// Звук включён по умолчанию.
   bool _soundOn = true;
 
-  late final SoundPlayer _sound = _initSound();
-  late final GamepadSource _gamepad = _initGamepad();
+  /// Плеер и источник геймпада поднимаются при первом обращении.
+  ///
+  /// `late final` здесь был ошибкой: dispose() обращался к ним и, если они
+  /// ещё не были инициализированы, заводил нативный плагин только затем,
+  /// чтобы сразу его выбросить. Отдельно `_gamepad` не диспоунлся вовсе —
+  /// Timer.periodic опроса списка контроллеров продолжал тикать вечно.
+  SoundPlayer? _soundInstance;
+  GamepadSource? _gamepadInstance;
 
   /// Нативный плагин может упасть на платформе без реализации — тогда игра
   /// продолжает работать без звука/контроллера вместо пустого экрана.
+  SoundPlayer get _sound => _soundInstance ??= _initSound();
+
+  GamepadSource get _gamepad => _gamepadInstance ??= _initGamepad();
+
   SoundPlayer _initSound() {
     AppLog.stage('инициализация звука');
     try {
@@ -464,6 +474,10 @@ class _HomePageState extends State<HomePage> {
   /// Источник проверок: внедрённый (тесты) или GitHub по умолчанию.
   UpdateChecker get _checker => widget.updateChecker ?? GithubUpdateChecker();
 
+  /// Активный загрузчик обновления: нужен кнопке «Отменить», чтобы она
+  /// действительно останавливала передачу, а не только обнуляла прогресс.
+  ApkDownloader? _downloader;
+
   /// Автоповтор при удержании стика: таймер первого срабатывания и таймер
   /// интервала. Сбрасываются, когда стик вернулся в мёртвую зону.
   Timer? _stickInitialTimer;
@@ -485,8 +499,11 @@ class _HomePageState extends State<HomePage> {
       // десятках секунд). Прогреваем при старте, чтобы звук был готов.
       AppLog.stage('postFrameCallback: прогрев звука');
       try {
-        // ignore: unused_local_variable
-        final warmup = _sound;
+        // Обращение к геттеру поднимает плеер заранее: без него
+        // AudioPlayer создавался только по первому ходу (в логе это
+        // «инициализация звука» на десятках секунд после старта).
+        // play(SoundEffect.moveX) здесь не годится — он бы отыграл звук.
+        _sound.enabled = _soundOn;
       } catch (_) {}
       AppLog.stage('postFrameCallback: подписка на геймпад');
       try {
@@ -529,6 +546,7 @@ class _HomePageState extends State<HomePage> {
   /// должна зависеть от сети.
   Future<void> _checkForUpdate() async {
     if (!kSupportsUpdateCheck) return;
+    if (!mounted) return;
 
     setState(() => _checkingUpdate = true);
     final release = await _checker.check();
@@ -576,15 +594,16 @@ class _HomePageState extends State<HomePage> {
     // Каталог кэша приложения запрашиваем у нативного кода: на Android
     // именно он покрывается FileProvider, а systemTemp — нет.
     final cacheDir = await apkCacheDirectory();
+    // После await виджет мог быть выгружен: setState из мёртвого State —
+    // исключение, а к этому моменту приложение уже может быть закрыто.
+    if (!mounted) return;
     if (cacheDir == null) {
       AppLog.warn('скачивание APK: каталог для файла не определён');
-      if (mounted) {
-        setState(() {
-          _download = const DownloadProgress(
-            error: 'не удалось определить папку для файла',
-          );
-        });
-      }
+      setState(() {
+        _download = const DownloadProgress(
+          error: 'не удалось определить папку для файла',
+        );
+      });
       return;
     }
     final destination = apkDownloadPath(cacheDir, assetName);
@@ -594,6 +613,7 @@ class _HomePageState extends State<HomePage> {
     });
 
     final downloader = ApkDownloader();
+    _downloader = downloader;
     final path = await downloader.download(
       url: url,
       destination: destination,
@@ -602,15 +622,23 @@ class _HomePageState extends State<HomePage> {
         setState(() => _download = progress);
       },
     );
+    // Close обязательно и при отмене: иначе сокет остаётся открытым.
+    _downloader = null;
     downloader.dispose();
 
     if (!mounted) return;
-    setState(() {
-      _downloadedPath = path;
-      _download = path == null
-          ? _download
-          : DownloadProgress(path: path, received: _download.received);
-    });
+    // Отменённое/неудачное скачивание не должно превращаться в готовый
+    // файл: path здесь null, а сообщение об отмене остаётся в прогрессе.
+    if (path != null) {
+      setState(() {
+        _downloadedPath = path;
+        _download = DownloadProgress(
+          path: path,
+          received: _download.received,
+          total: _download.total,
+        );
+      });
+    }
 
     // Android: сразу отдаём файл системному установщику пакетов — он сам
     // попросит разрешение на установку из источника, если его не выдано.
@@ -694,9 +722,19 @@ class _HomePageState extends State<HomePage> {
   }
 
   /// Отменить скачивание.
+  ///
+  /// Бывшая версия только обнуляла `_download`: файл продолжал писаться на
+  /// диск, а кнопка «Отменить» выглядела нажатой впустую. Теперь вызывается
+  /// cancel() загрузчика — он рвёт стрим и сообщает результат.
   void _cancelDownload() {
+    final downloader = _downloader;
+    if (downloader == null) {
+      if (!mounted) return;
+      setState(() => _download = const DownloadProgress());
+      return;
+    }
     AppLog.stage('пользователь отменил скачивание обновления');
-    setState(() => _download = const DownloadProgress());
+    downloader.cancel();
   }
 
   /// Передать скачанный APK системному установщику.
@@ -742,16 +780,36 @@ class _HomePageState extends State<HomePage> {
   @override
   void dispose() {
     _stickInitialTimer?.cancel();
+    _stickInitialTimer = null;
     _stickRepeatTimer?.cancel();
+    _stickRepeatTimer = null;
+    _heldStick = null;
     _gamepadSub?.cancel();
+    _gamepadSub = null;
     _gamepadStatusSub?.cancel();
-    _sound.dispose();
+    _gamepadStatusSub = null;
     _focusNode.dispose();
     if (_appLifecycle != null) {
       WidgetsBinding.instance.removeObserver(_appLifecycle!);
+      _appLifecycle = null;
     }
+    // Скачивание могло идти в момент закрытия окна: dispose() помечает
+    // загрузчик отменённым, обрывает стрим и гасит колбэк прогресса —
+    // setState из уже выгруженного State вызвал бы исключение.
+    final downloader = _downloader;
+    _downloader = null;
+    downloader?.dispose();
+    // Только если плагин уже поднят: раньше здесь стоял `late final _sound`,
+    // и dispose() заводил AudioPlayer лишь затем, чтобы сразу выбросить его.
+    _soundInstance?.dispose();
+    // Источник геймпада обязан освободиться: внутри PluginGamepadSource живёт
+    // Timer.periodic опроса списка контроллеров, и без dispose() он тикал бы
+    // после закрытия виджета.
+    _gamepadInstance?.dispose();
     super.dispose();
   }
+
+  /// Реакция на ввод геймпада.
   ///
   /// Крестовина и кнопки срабатывают по нажатию; стик — однократно, а затем
   /// повторяется через [kStickRepeatIntervalMs] после [kStickRepeatInitialDelayMs]
@@ -888,10 +946,7 @@ class _HomePageState extends State<HomePage> {
         _reset();
         return KeyEventResult.handled;
       case LogicalKeyboardKey.keyM:
-        setState(() {
-          _soundOn = !_soundOn;
-          _sound.enabled = _soundOn;
-        });
+        _toggleSound();
         return KeyEventResult.handled;
       default:
         return KeyEventResult.ignored;

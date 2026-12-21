@@ -121,12 +121,31 @@ class ApkDownloader {
 
   final http.Client _client;
 
-  /// Отменить текущее скачивание.
+  /// Запрошена ли отмена скачивания.
   bool _cancelled = false;
 
+  /// Колбэк прогресса текущего скачивания: нужен cancel(), чтобы
+  /// сообщить результат без ожидания следующего чанка.
+  void Function(DownloadProgress progress)? _onProgress;
+
+  /// Отменить текущее скачивание.
+  ///
+  /// Флаг сам по себе ничего не останавливает: цикл `await for` проверяет его
+  /// только на следующем чанке. Поэтому здесь же закрывается HTTP-клиент —
+  /// его close() обрывает активный стрим, и `await for` выходит с ошибкой.
   void cancel() {
+    if (_cancelled) return;
     _cancelled = true;
     AppLog.stage('скачивание APK: отменено пользователем');
+    try {
+      _client.close();
+    } catch (_) {
+      // Клиент мог быть уже закрыт — отмена не должна падать.
+    }
+    final notify = _onProgress;
+    if (notify != null) {
+      notify(const DownloadProgress(error: 'скачивание отменено'));
+    }
   }
 
   /// Скачать [url] в файл [destination] с колбэком прогресса.
@@ -144,6 +163,7 @@ class ApkDownloader {
     }
 
     _cancelled = false;
+    _onProgress = onProgress;
     onProgress(const DownloadProgress(running: true));
     AppLog.stage('скачивание APK: $url -> $destination');
 
@@ -170,6 +190,10 @@ class ApkDownloader {
 
       final total = int.tryParse(response.headers['content-length'] ?? '');
       final file = File(destination);
+      // Родительских каталогов может не быть (чистый профиль, удалённый
+      // кэш) — openWrite() бросил бы FileSystemException, а сообщение
+      // «не удалось определить папку» не объяснило бы причину.
+      await file.parent.create(recursive: true);
       final sink = file.openWrite();
       var received = 0;
 
@@ -177,6 +201,9 @@ class ApkDownloader {
         await for (final chunk in response.stream) {
           if (_cancelled) {
             AppLog.stage('скачивание APK: прервано на $received байт');
+            // Обрезанный файл удаляем здесь же: до catch дело не доходит,
+            // return изнутри try/finally исполняет только finally.
+            _deleteQuietly(destination);
             onProgress(DownloadProgress(error: 'скачивание отменено'));
             return null;
           }
@@ -204,11 +231,15 @@ class ApkDownloader {
       return destination;
     } catch (error, stack) {
       AppLog.error('скачивание APK упало', error, stack);
-      onProgress(DownloadProgress(error: '$error'));
       // Недокачанный файл удаляем: отдать установщику обрезанный APK —
       // это гарантированный отказ установки.
       _deleteQuietly(destination);
+      onProgress(
+        DownloadProgress(error: _cancelled ? 'скачивание отменено' : '$error'),
+      );
       return null;
+    } finally {
+      _onProgress = null;
     }
   }
 
@@ -221,5 +252,17 @@ class ApkDownloader {
     }
   }
 
-  void dispose() => _client.close();
+  /// Закрыть клиент и сбросить состояние отмены.
+  ///
+  /// close() обрывает активный стрим — поэтому метод пригоден и для
+  /// принудительной остановки из dispose() виджета.
+  void dispose() {
+    _cancelled = true;
+    _onProgress = null;
+    try {
+      _client.close();
+    } catch (_) {
+      // Повторный close уже не нужен.
+    }
+  }
 }
