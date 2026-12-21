@@ -114,6 +114,16 @@ class PluginGamepadSource implements GamepadSource {
   /// Максимум пересозданий: дальше поток считается невосстановимым.
   static const int _maxRespawns = 3;
 
+  /// Идёт ли сейчас [prime] с обращением к [gp.Gamepads.list].
+  ///
+  /// Каждый [gp.Gamepads.list] создаёт НОВЫЙ GamepadController, который при
+  /// создании подписывается на нативные события Windows.Gaming.Input. Два
+  /// вызова подряд — два контроллера с конфликтующими подписками, и поток
+  /// событий умирает после первого события (лог 0.7.3: prime() #12 и #13
+  /// через 8 мс при возврате фокуса). Флаг не пускает второй prime внутрь,
+  /// пока первый ещё не завершился.
+  bool _primeInFlight = false;
+
   /// Производитель последнего найденного контроллера (USB VID).
   ///
   /// [gp.GamepadConnectionEvent] не несёт vendorId, а раскладка подсказок
@@ -195,6 +205,15 @@ class PluginGamepadSource implements GamepadSource {
   Future<void> prime({bool focused = true}) async {
     _focused = focused;
     _primeCalls++;
+    // Защита от параллельных вызовов: setFocused() при возврате окна в фокус
+    // вызывает prime() сам, а _onAppResumed() в main.dart — дополнительно.
+    // Два list() подряд создают два GamepadController с конфликтующими
+    // подписками, и поток событий умирает после первого события.
+    if (_primeInFlight) {
+      AppLog.trace('gamepad: prime() пропущен (предыдущий ещё идёт)');
+      return;
+    }
+    _primeInFlight = true;
     try {
       AppLog.trace('gamepad: prime() #$_primeCalls, фокус окна: $_focused');
       _diagnosePluginOnce();
@@ -244,24 +263,29 @@ class PluginGamepadSource implements GamepadSource {
         );
       }
 
-      // НЕ диспоуним старые контроллеры: GamepadController при создании
-      // автоматически подписывается на нативные события Windows.Gaming.Input,
-      // и dispose() убивает этот слушатель. В логе 0.6.8 видно: приходит одно
-      // сырое событие на +96ms, потом тишина — prime() каждые 2 с диспоунит
-      // контроллеры и убивает поток событий. Держим их живыми (утечка лучше,
-      // чем мёртвый геймпад): освобождаем только в dispose() при остановке.
+      // Старые контроллеры освобождаем, только когда их ссылку ЗАМЕНЯЕМ:
+      // GamepadController при создании подписывается на нативные события
+      // Windows.Gaming.Input, и если оставить старый объект живым рядом с
+      // новым, подписки конфликтуют и поток событий нового умирает.
+      //
+      // Раньше здесь диспоуна не было вовсе (комментарий 0.6.8 гласил
+      // «утечка лучше мёртвого геймпада») — в итоге утекал и старый
+      // контроллер, и его слушатель. Теперь: заменили ссылку -> освободили
+      // старый объект; не нашли совпадения по id -> добавили новым, старый
+      // при этом остаётся в списке и будет освобождён в dispose().
       //
       // Запоминаем найденные контроллеры, чтобы dispose() мог их освободить.
-      //
-      // Сравнение по id: при пересоздании watchdog'ом list() возвращает те
-      // же id, и старую запись нужно ЗАМЕНИТЬ, а не пропустить. Иначе
-      // новый контроллер не попадёт в _knownPads, dispose() его не найдёт,
-      // и подписка на нативные события утечёт вместе с объектом.
       for (final pad in pads) {
         final index = _knownPads.indexWhere((old) => old.id == pad.id);
         if (index >= 0) {
-          // Тот же id: заменяем ссылку на свежий контроллер.
+          // Тот же id: замена — старый объект освобождаем.
+          final old = _knownPads[index];
           _knownPads[index] = pad;
+          try {
+            old.dispose();
+          } catch (error) {
+            AppLog.trace('gamepad: старый контроллер не диспоунулся ($error)');
+          }
         } else {
           _knownPads.add(pad);
         }
@@ -309,6 +333,10 @@ class PluginGamepadSource implements GamepadSource {
       // остаётся необъяснимым.
       AppLog.error('gamepad: list() упал', error, stack);
       _publish(GamepadStatus(note: 'плагин недоступен: $error'));
+    } finally {
+      // Флаг снимаем всегда: иначе после исключения guard заблокировал бы
+      // prime() навсегда и контроллер перестал бы находиться.
+      _primeInFlight = false;
     }
   }
 
