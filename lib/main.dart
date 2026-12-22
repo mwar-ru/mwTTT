@@ -613,7 +613,9 @@ class _HomePageState extends State<HomePage> {
       AppLog.warn('не удалось открыть страницу релиза: $releasePageUrl');
       return;
     }
-    await ul.launchUrl(uri, mode: LaunchMode.externalApplication);
+    // ul.LaunchMode.externalApplication — рабочий паттерн (см. updater.dart):
+    // mode не обязателен, но externalApplication открывает именно системный браузер.
+    await ul.launchUrl(uri, mode: ul.LaunchMode.externalApplication);
   }
 
   /// Скачать артефакт обновления в файл.
