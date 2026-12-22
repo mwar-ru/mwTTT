@@ -281,18 +281,15 @@ Widget appWithUpdate({ReleaseInfo? release}) => TicTacToeApp(
 
     // Причина неизвестна (FakeUpdateChecker не пишет lastError) — текст
     // показывает общий статус и подсказку о повторной проверке тапом.
-    expect(
-      find.text('Обновления: GitHub недоступен — тап для повторной проверки'),
-      findsOneWidget,
-    );
+    // Новый текст статуса: версия + причина + подсказка повторить тапом.
+    const expected =
+        'Версия $kAppVersion — обновления: GitHub недоступен — тап для повторной проверки';
+    expect(find.text(expected), findsOneWidget);
     // Тап по статусу запускает повторную проверку (не открывает браузер).
-    await tester.tap(find.text('Обновления: GitHub недоступен — тап для повторной проверки'));
+    await tester.tap(find.text(expected));
     await tester.pumpAndSettle();
     // Повторный запрос к FakeUpdateChecker снова вернул null — статус тот же.
-    expect(
-      find.text('Обновления: GitHub недоступен — тап для повторной проверки'),
-      findsOneWidget,
-    );
+    expect(find.text(expected), findsOneWidget);
   });
 
   testWidgets('актуальная версия — статус сообщает об этом', (tester) async {
@@ -307,8 +304,9 @@ Widget appWithUpdate({ReleaseInfo? release}) => TicTacToeApp(
     await tester.pumpAndSettle();
 
     expect(find.byKey(const Key('update-banner')), findsNothing);
+    // Новый текст: «Версия X — обновления: актуальна».
     expect(
-      find.textContaining('актуальна'),
+      find.text('Версия $kAppVersion — обновления: актуальна'),
       findsOneWidget,
     );
   });
