@@ -6,6 +6,7 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:url_launcher/url_launcher.dart' as ul;
 
 import 'apk_downloader.dart';
 import 'apk_installer.dart';
@@ -17,6 +18,7 @@ import 'game.dart';
 import 'gamepad.dart';
 import 'gamepad_source.dart';
 import 'logger.dart';
+
 import 'sound.dart';
 import 'updater.dart';
 
@@ -432,6 +434,13 @@ class _HomePageState extends State<HomePage> {
   }
 
   GamepadSource _initGamepad() {
+    // Геймпад на десктопе; на Android/iOS его нет по определению —
+    // не поднимаем нативный плагин, чтобы не ловить «геймпад не найден».
+    final bool gamepadOnMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    if (gamepadOnMobile) {
+      AppLog.stage('геймпад отключён на мобильной платформе');
+      return FakeGamepadSource();
+    }
     AppLog.stage('инициализация геймпада');
     try {
       final source = widget.gamepadSource ?? PluginGamepadSource();
@@ -505,24 +514,29 @@ class _HomePageState extends State<HomePage> {
         // play(SoundEffect.moveX) здесь не годится — он бы отыграл звук.
         _sound.enabled = _soundOn;
       } catch (_) {}
-      AppLog.stage('postFrameCallback: подписка на геймпад');
-      try {
-        _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);
-        _gamepadStatusSub = _gamepad.status.listen(_onGamepadStatus);
-        AppLog.stage('подписка на геймпад установлена');
-      } catch (error, stack) {
-        // Контроллер недоступен на этой платформе — играем без него.
-        AppLog.error('подписка на геймпад упала', error, stack);
-      }
-      AppLog.stage('gamepad.prime()');
-      unawaited(_gamepad.prime());
-      // Windows отдаёт устройства Windows.Gaming.Input только когда окно
-      // в фокусе: перепрашиваем список периодически и при возврате фокуса.
-      // Локальная переменная вместо поля — тогда is-check промоутит тип,
-      // и приведение не требуется (analyzer ругался на unnecessary_cast).
-      final gamepad = _gamepad;
-      if (gamepad is PluginGamepadSource) {
-        gamepad.startPolling();
+      // Геймпад не поднимаем на мобильных: нативный плагин там не работает,
+      // а статус «геймпад не найден» только смущает пользователя.
+      final bool gamepadOnMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      if (!gamepadOnMobile) {
+        AppLog.stage('postFrameCallback: подписка на геймпад');
+        try {
+          _gamepadSub = _gamepad.inputs.listen(_onGamepadInput);
+          _gamepadStatusSub = _gamepad.status.listen(_onGamepadStatus);
+          AppLog.stage('подписка на геймпад установлена');
+        } catch (error, stack) {
+          // Контроллер недоступен на этой платформе — играем без него.
+          AppLog.error('подписка на геймпад упала', error, stack);
+        }
+        AppLog.stage('gamepad.prime()');
+        unawaited(_gamepad.prime());
+        // Windows отдаёт устройства Windows.Gaming.Input только когда окно
+        // в фокусе: перепрашиваем список периодически и при возврате фокуса.
+        // Локальная переменная вместо поля — тогда is-check промоутит тип,
+        // и приведение не требуется (analyzer ругался на unnecessary_cast).
+        final gamepad = _gamepad;
+        if (gamepad is PluginGamepadSource) {
+          gamepad.startPolling();
+        }
       }
       _appLifecycle = AppLifecycleListener(
         onResume: _onAppResumed,
@@ -561,9 +575,21 @@ class _HomePageState extends State<HomePage> {
     setState(() {
       _checkingUpdate = false;
       _update = available ? release : null;
+      // Причина «GitHub недоступен»: берём из чекера, если он её знает,
+      // чтобы пользователь видел 403/лимит или отсутствие сети, а не просто
+      // «недоступен».
+      final String? reason;
+      final checker = _checker;
+      if (release == null && checker is GithubUpdateChecker) {
+        reason = checker.lastError;
+      } else {
+        reason = null;
+      }
       _updateNote = switch ((release, available)) {
         // Запрос не удался: сети нет, 403/лимит API или ответ не разобран.
-        (null, _) => 'Обновления: GitHub недоступен',
+        (null, _) => reason == null
+            ? 'Обновления: GitHub недоступен'
+            : 'Обновления: GitHub недоступен ($reason)',
         // Релиз есть, но он не новее нашей версии — обновляться нечего.
         (_, false) => 'Обновления: версия $kAppVersion актуальна',
         (_, true) => null,
@@ -575,6 +601,19 @@ class _HomePageState extends State<HomePage> {
       'текущая=$kAppVersion доступно=$available '
       'артефакт=${release?.assetUrl ?? 'нет'}',
     );
+  }
+
+  /// Открыть страницу релизов в браузере.
+  ///
+  /// Запасной путь, когда API GitHub недоступен (лимит/сеть): страница
+  /// релизов работает всегда, а скачивание через неё не зависит от API.
+  Future<void> _openReleasePage() async {
+    final uri = Uri.parse(releasePageUrl);
+    if (!await ul.canLaunchUrl(uri)) {
+      AppLog.warn('не удалось открыть страницу релиза: $releasePageUrl');
+      return;
+    }
+    await ul.launchUrl(uri, mode: LaunchMode.externalApplication);
   }
 
   /// Скачать артефакт обновления в файл.
@@ -1066,23 +1105,41 @@ class _HomePageState extends State<HomePage> {
                     // Статус контроллера: по нему видно, дошёл ли геймпад
                     // до приложения (на Windows события идут только при
                     // фокусе окна).
-                    Text(
-                      _gamepadStatus.describe(),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: _gamepadStatus.connected
-                            ? kUpdateAccent
-                            : Colors.white30,
-                      ),
-                    ),
+                     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS))
+                       const SizedBox.shrink()
+                     else
+                       Text(
+                         _gamepadStatus.describe(),
+                         style: TextStyle(
+                           fontSize: 12,
+                           color: _gamepadStatus.connected
+                               ? kUpdateAccent
+                               : Colors.white30,
+                         ),
+                       ),
                     // Статус проверки обновлений: без него «плашки нет»
                     // неотличимо от «проверка вообще не работала» — а это
                     // разные случаи (нет сети, лимит API, версия актуальна).
-                    Text(
-                      _updateStatusText,
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Colors.white30,
+                    MouseRegion(
+                      cursor: _updateNote == null
+                          ? SystemMouseCursors.basic
+                          : SystemMouseCursors.click,
+                      child: GestureDetector(
+                        onTap: _updateNote == null
+                            ? null
+                            : () => _openReleasePage(),
+                        child: Text(
+                          _updateStatusText,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _updateNote == null
+                                ? Colors.white30
+                                : kUpdateAccent,
+                            decoration: _updateNote == null
+                                ? TextDecoration.none
+                                : TextDecoration.underline,
+                          ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: 10),

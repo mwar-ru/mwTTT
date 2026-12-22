@@ -17,6 +17,7 @@ import 'package:http/http.dart' as http;
 import 'package:url_launcher/url_launcher.dart' as ul;
 
 import 'apk_downloader.dart' show isSafeDownloadUrl, kRepoOwner, kRepoName;
+import 'logger.dart' show AppLog;
 
 /// Константы репозитория объявлены в lib/apk_downloader.dart (их используют
 /// обе проверки ссылок — на страницу релиза и на файл артефакта) и
@@ -31,7 +32,7 @@ export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.7.7';
+const String kAppVersion = '0.7.8';
 
 /// API-адрес последнего релиза репозитория.
 ///
@@ -283,6 +284,10 @@ class GithubUpdateChecker implements UpdateChecker {
   /// Платформа для выбора артефакта; по умолчанию — текущая.
   final TargetPlatform? platform;
 
+  /// Причина последней неудачи [check] (403 rate-limit, сеть, не-JSON).
+  /// Пустая — ошибки не было. Нужна для диагностики «GitHub недоступен».
+  String? lastError;
+
   @override
   Future<ReleaseInfo?> check() async {
     // Тянем /releases (весь список), а не /releases/latest: GitHub помечает
@@ -291,8 +296,19 @@ class GithubUpdateChecker implements UpdateChecker {
     // v0.7.5). Из списка сами выбираем максимум по semver через
     // [pickNewestReleaseIndex]. Если /releases недоступен — падаем на /latest.
     final release = await _fetchNewest();
-    if (release != null) return release;
-    return _fetchLatestFallback();
+    if (release != null) {
+      lastError = null;
+      return release;
+    }
+    final fallback = await _fetchLatestFallback();
+    if (fallback != null) {
+      lastError = null;
+      return fallback;
+    }
+    // Оба пути не отдали релиз: пишем причину в лог и оставляем её для UI.
+    final reason = lastError ?? 'неизвестная ошибка';
+    AppLog.warn('проверка обновлений: GitHub не ответил ($reason)');
+    return null;
   }
 
   /// Самый свежий релиз из `/releases` или null.
@@ -312,6 +328,9 @@ class GithubUpdateChecker implements UpdateChecker {
   }
 
   /// GET с JSON-заголовками; тело как List или Map либо null при любой ошибке.
+  ///
+  /// Причину неудачи (403 rate-limit, сеть, не-JSON) записывает в [lastError],
+  /// чтобы [check] мог показать пользователю, что именно не так.
   Future<dynamic> _getJsonBody(Uri uri) async {
     http.Response? response;
     try {
@@ -323,15 +342,24 @@ class GithubUpdateChecker implements UpdateChecker {
           'User-Agent': 'mwTTT-app',
         },
       ).whenComplete(() {});
-    } catch (_) {
-      // Сети может не быть вовсе — молча возвращаемся к игре.
+    } catch (error) {
+      // Сети может не быть вовсе: запоминаем причину и возвращаемся к игре.
+      lastError = 'нет сети (${error.runtimeType})';
       return null;
     }
-    if (response.statusCode != 200) return null;
+    if (response.statusCode == 403) {
+      lastError = 'лимит API GitHub (403)';
+      return null;
+    }
+    if (response.statusCode != 200) {
+      lastError = 'HTTP ${response.statusCode}';
+      return null;
+    }
     try {
       return jsonDecode(response.body);
     } catch (_) {
       // Ответ не JSON (прокси, страница ошибки).
+      lastError = 'ответ не JSON';
       return null;
     }
   }
