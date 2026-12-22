@@ -34,7 +34,7 @@ export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.7.10';
+const String kAppVersion = '0.7.11';
 
 /// API-адрес последнего релиза репозитория.
 ///
@@ -297,6 +297,9 @@ class GithubUpdateChecker implements UpdateChecker {
     // если теги созданы близко по времени (лог 0.7.4: отдаёт v0.7.4 вместо
     // v0.7.5). Из списка сами выбираем максимум по semver через
     // [pickNewestReleaseIndex]. Если /releases недоступен — падаем на /latest.
+    // Сбрасываем причину от прошлого вызова: иначе устаревшее «403» покажется
+    // даже после успешного запроса.
+    lastError = null;
     final release = await _fetchNewest();
     if (release != null) {
       lastError = null;
@@ -308,25 +311,47 @@ class GithubUpdateChecker implements UpdateChecker {
       return fallback;
     }
     // Оба пути не отдали релиз: пишем причину в лог и оставляем её для UI.
-    final reason = lastError ?? 'неизвестная ошибка';
-    AppLog.warn('проверка обновлений: GitHub не ответил ($reason)');
+    // lastError обязан быть заполнен: если данные валидны, но релиз не
+    // разобран (пустой список / нет tag_name), в _fetchNewest/_fetchLatestFallback
+    // уже записана причина; запасной вариант — здесь.
+    if (lastError == null) lastError = 'неизвестная ошибка';
+    AppLog.warn('проверка обновлений: GitHub не ответил ($lastError)');
     return null;
   }
 
   /// Самый свежий релиз из `/releases` или null.
+  ///
+  /// Если запрос прошёл, но релиз не разобран (пустой список, нет тега,
+  /// небезопасный URL) — причина записывается в [lastError], чтобы UI показал
+  /// конкретную ошибку, а не общее «GitHub недоступен».
   Future<ReleaseInfo?> _fetchNewest() async {
     final body = await _getJsonBody(kReleasesListUri);
     if (body == null) return null;
     final index = pickNewestReleaseIndex(body);
-    if (index == null) return null;
-    return _releaseInfoFrom(body[index]);
+    if (index == null) {
+      lastError = 'в ответе API нет подходящего релиза (пустой список или без тега)';
+      return null;
+    }
+    final info = _releaseInfoFrom(body[index]);
+    if (info == null) {
+      lastError = 'релиз не разобран: нет tag_name или небезопасная ссылка';
+    }
+    return info;
   }
 
   /// Запасной путь через `/releases/latest`, если `/releases` не отдал ответ.
   Future<ReleaseInfo?> _fetchLatestFallback() async {
     final decoded = await _getJsonBody(kLatestReleaseUri);
-    if (decoded is! Map) return null;
-    return _releaseInfoFrom(decoded);
+    if (decoded is! Map) {
+      // Ответ был, но не объект — фиксируем причину (не «неизвестно»).
+      if (lastError == null) lastError = '/latest не вернул объект релиза';
+      return null;
+    }
+    final info = _releaseInfoFrom(decoded);
+    if (info == null) {
+      lastError = 'релиз /latest не разобран: нет tag_name или небезопасная ссылка';
+    }
+    return info;
   }
 
   /// GET с JSON-заголовками; тело как List или Map либо null при любой ошибке.

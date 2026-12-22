@@ -1,7 +1,7 @@
 name: mwttt
 description: Минималистичные крестики-нолики (hot-seat) для Windows, Linux и Android.
 publish_to: 'none'
-version: 0.7.10+36
+version: 0.7.11+37
 
 environment:
   sdk: '>=3.9.0 <4.0.0'

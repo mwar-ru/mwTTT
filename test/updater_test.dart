@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mwttt/updater.dart';
 
 void main() {
@@ -260,6 +262,46 @@ void main() {
     test('build-суффикс не мешает сравнению', () {
       final releases = <dynamic>[release('v0.7.5+31'), release('v0.7.4+30')];
       expect(pickNewestReleaseIndex(releases), 0);
+    });
+  });
+
+  group('диагностика GithubUpdateChecker.lastError', () {
+    // MockClient подменяет сеть: проверяем, что при неудаче lastError
+    // заполняется конкретной причиной, а не остаётся null (тогда UI показал
+    // бы общее «GitHub недоступен» вместо «лимит API»/«нет сети»).
+    test('403 даёт причину про лимит API, а не null', () async {
+      // 403 GitHub отдаёт при превышении лимита API без токена.
+      final c = GithubUpdateChecker(
+        client: MockClient((request) async {
+          return http.Response('{}', 403);
+        }),
+      );
+      final release = await c.check();
+      expect(release, isNull);
+      expect(c.lastError, contains('403'));
+    });
+
+    test('пустой список релизов даёт причину, а не null', () async {
+      final c = GithubUpdateChecker(
+        client: MockClient((request) async {
+          return http.Response('[]', 200);
+        }),
+      );
+      final release = await c.check();
+      expect(release, isNull);
+      expect(c.lastError, isNotNull);
+      expect(c.lastError, isNot(contains('неизвестная')));
+    });
+
+    test('ошибка сети даёт причину про сеть', () async {
+      final c = GithubUpdateChecker(
+        client: MockClient((request) async {
+          throw http.ClientException('нет сети');
+        }),
+      );
+      final release = await c.check();
+      expect(release, isNull);
+      expect(c.lastError, contains('сеть'));
     });
   });
 }
