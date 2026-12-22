@@ -92,9 +92,9 @@ void main() {
         appDirectory: appDir,
       );
 
-      expect(script, contains('Start-Process -FilePath $exe -WorkingDirectory $app'));
+      expect(script, contains(r'Start-Process -FilePath $exe -WorkingDirectory $app'));
       // Перед запуском проверяем, что EXE реально на месте после robocopy.
-      expect(script, contains('Test-Path -LiteralPath $exe'));
+      expect(script, contains(r'Test-Path -LiteralPath $exe'));
     });
 
     test('самоочистка через cmd, а не прямым удалением рабочего каталога', () {
