@@ -6,7 +6,6 @@ import 'dart:ui';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:url_launcher/url_launcher.dart' as ul;
 
 import 'apk_downloader.dart';
 import 'apk_installer.dart';
@@ -561,6 +560,9 @@ class _HomePageState extends State<HomePage> {
   Future<void> _checkForUpdate() async {
     if (!kSupportsUpdateCheck) return;
     if (!mounted) return;
+    // Повторный клик не должен запускать параллельные запросы: если проверка
+    // уже идёт — просто выходим (тап по статусу при этом игнорируется).
+    if (_checkingUpdate) return;
 
     setState(() => _checkingUpdate = true);
     final release = await _checker.check();
@@ -586,10 +588,12 @@ class _HomePageState extends State<HomePage> {
         reason = null;
       }
       _updateNote = switch ((release, available)) {
-        // Запрос не удался: сети нет, 403/лимит API или ответ не разобран.
+        // Запрос не удался: показываем конкретную причину (403/лимит API,
+        // отсутствие сети, HTTP-код) и подсказку повторить тапом. Если причину
+        // чекер не вернул — общее «GitHub недоступен».
         (null, _) => reason == null
-            ? 'Обновления: GitHub недоступен'
-            : 'Обновления: GitHub недоступен ($reason)',
+            ? 'Обновления: GitHub недоступен — тап для повторной проверки'
+            : 'Обновления: ошибка ($reason) — тап для повторной проверки',
         // Релиз есть, но он не новее нашей версии — обновляться нечего.
         (_, false) => 'Обновления: версия $kAppVersion актуальна',
         (_, true) => null,
@@ -601,21 +605,6 @@ class _HomePageState extends State<HomePage> {
       'текущая=$kAppVersion доступно=$available '
       'артефакт=${release?.assetUrl ?? 'нет'}',
     );
-  }
-
-  /// Открыть страницу релизов в браузере.
-  ///
-  /// Запасной путь, когда API GitHub недоступен (лимит/сеть): страница
-  /// релизов работает всегда, а скачивание через неё не зависит от API.
-  Future<void> _openReleasePage() async {
-    final uri = Uri.parse(releasePageUrl);
-    if (!await ul.canLaunchUrl(uri)) {
-      AppLog.warn('не удалось открыть страницу релиза: $releasePageUrl');
-      return;
-    }
-    // ul.LaunchMode.externalApplication — рабочий паттерн (см. updater.dart):
-    // mode не обязателен, но externalApplication открывает именно системный браузер.
-    await ul.launchUrl(uri, mode: ul.LaunchMode.externalApplication);
   }
 
   /// Скачать артефакт обновления в файл.
@@ -1127,9 +1116,13 @@ class _HomePageState extends State<HomePage> {
                           ? SystemMouseCursors.basic
                           : SystemMouseCursors.click,
                       child: GestureDetector(
-                        onTap: _updateNote == null
+                        // Повторная проверка: если запрос к GitHub не удался,
+                        // тап по статусу запускает _checkForUpdate ещё раз, а не
+                        // открывает браузер — это самый быстрый путь «попробовать
+                        // снова» для пользователя.
+                        onTap: _updateNote == null || _checkingUpdate
                             ? null
-                            : () => _openReleasePage(),
+                            : () => unawaited(_checkForUpdate()),
                         child: Text(
                           _updateStatusText,
                           style: TextStyle(
@@ -1137,7 +1130,7 @@ class _HomePageState extends State<HomePage> {
                             color: _updateNote == null
                                 ? Colors.white30
                                 : kUpdateAccent,
-                            decoration: _updateNote == null
+                            decoration: _updateNote == null || _checkingUpdate
                                 ? TextDecoration.none
                                 : TextDecoration.underline,
                           ),

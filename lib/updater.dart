@@ -10,7 +10,9 @@
 /// дистрибутивных репозиториев у проекта нет.
 library;
 
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException, HttpException;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -32,7 +34,7 @@ export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.7.8';
+const String kAppVersion = '0.7.9';
 
 /// API-адрес последнего релиза репозитория.
 ///
@@ -343,12 +345,24 @@ class GithubUpdateChecker implements UpdateChecker {
         },
       ).whenComplete(() {});
     } catch (error) {
-      // Сети может не быть вовсе: запоминаем причину и возвращаемся к игре.
-      lastError = 'нет сети (${error.runtimeType})';
+      // Сети может не быть вовсе или соединение оборвалось: запоминаем
+      // конкретную причину (тип исключения + человекочитаемый текст), чтобы UI
+      // показал пользователю, что именно не так, а не просто «недоступен».
+      lastError = _describeNetworkError(error);
       return null;
     }
     if (response.statusCode == 403) {
-      lastError = 'лимит API GitHub (403)';
+      // 403 GitHub отдаёт при превышении лимита API (60 запросов/час без
+      // токена) — самая частая причина «GitHub недоступен» на Android.
+      lastError = 'лимит API GitHub (403, подожди или поставь токен)';
+      return null;
+    }
+    if (response.statusCode == 404) {
+      lastError = 'релиз не найден (404)';
+      return null;
+    }
+    if (response.statusCode >= 500) {
+      lastError = 'сервер GitHub недоступен (${response.statusCode})';
       return null;
     }
     if (response.statusCode != 200) {
@@ -358,10 +372,28 @@ class GithubUpdateChecker implements UpdateChecker {
     try {
       return jsonDecode(response.body);
     } catch (_) {
-      // Ответ не JSON (прокси, страница ошибки).
-      lastError = 'ответ не JSON';
+      // Ответ не JSON (прокси, страница ошибки, HTML вместо API).
+      lastError = 'ответ не JSON (прокси или страница ошибки)';
       return null;
     }
+  }
+
+  /// Человекочитаемое описание сетевой ошибки по её типу.
+  ///
+  ///dart:io бросает [SocketException] (нет сети/DNS), [TimeoutException]
+  /// (таймаут), [HttpException] (соединение/TLS). Показываем пользователю
+  /// понятную причину вместо голого runtimeType.
+  String _describeNetworkError(Object error) {
+    if (error is SocketException) {
+      return 'нет сети (${error.osError?.message ?? error.message})';
+    }
+    if (error is TimeoutException) {
+      return 'таймаут соединения с GitHub';
+    }
+    if (error is HttpException) {
+      return 'ошибка сети (${error.message})';
+    }
+    return 'ошибка сети (${error.runtimeType})';
   }
 
   /// [ReleaseInfo] из одного элемента ответа API или null, если он не годится.
