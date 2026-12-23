@@ -565,7 +565,12 @@ class _HomePageState extends State<HomePage> {
     if (_checkingUpdate) return;
 
     setState(() => _checkingUpdate = true);
-    final release = await _checker.check();
+    // Один экземпляр на всю проверку: геттер _checker без кэша создаёт
+    // новый GithubUpdateChecker при каждом обращении, и lastError, записанный
+    // в check(), читался бы с другого экземпляра (всегда null) — UI падал
+    // на общее «GitHub недоступен». Захватываем до await и читаем с него.
+    final checker = _checker;
+    final release = await checker.check();
     if (!mounted) return;
 
     final available = release != null &&
@@ -581,7 +586,6 @@ class _HomePageState extends State<HomePage> {
       // чтобы пользователь видел 403/лимит или отсутствие сети, а не просто
       // «недоступен».
       final String? reason;
-      final checker = _checker;
       if (release == null && checker is GithubUpdateChecker) {
         reason = checker.lastError;
       } else {
@@ -794,15 +798,17 @@ class _HomePageState extends State<HomePage> {
   /// Наблюдатель за жизненным циклом приложения (возврат в фокус).
   AppLifecycleListener? _appLifecycle;
 
-  /// Окно получило фокус: перепрашиваем список контроллеров.
+  /// Окно получило фокус: сообщаем источнику о фокусе.
   ///
   /// На Windows Windows.Gaming.Input отдаёт устройства и события только
   /// при фокусе окна, поэтому без активации окна list() пуст всегда.
+  /// Перепрашивание списка делает setFocused() сам при переходе
+  /// фокус=false -> true; здесь prime() не вызываем — иначе два list()
+  /// подряд создавали конфликтующие подписки и убивали поток событий.
   void _onAppResumed() {
     final gamepad = _gamepad;
     if (gamepad is PluginGamepadSource) {
       gamepad.setFocused(true);
-      unawaited(gamepad.prime(focused: true));
     }
   }
 

@@ -107,6 +107,32 @@ GamepadInputKind parseGamepadInput({
   return GamepadInputKind.unknown;
 }
 
+/// Значимо ли нормализованное событие для watchdog'а потока.
+///
+/// Дрейф осей внутри мёртвой зоны ([GamepadInputKind.stickNeutral]) и
+/// неразобранные события ([GamepadInputKind.unknown]) потоком не считаются:
+/// периодический дрейф (например leftThumbstickX=0.0196) иначе маскировал
+/// бы мёртвый слушатель Windows.Gaming.Input — молчание не фиксировалось
+/// бы, а контроллер не пересоздавался.
+bool isSignificantGamepadInput(GamepadInputKind kind) =>
+    kind != GamepadInputKind.unknown && kind != GamepadInputKind.stickNeutral;
+
+/// Стоит ли пересоздавать контроллеры по watchdog'у молчания.
+///
+/// Поток считается мёртвым, если значимого события не было дольше
+/// [silenceMs] (или не было ни одного), и лимит пересозданий
+/// [maxRespawns] ещё не исчерпан.
+bool shouldRespawnGamepads({
+  required int? lastEventMs,
+  required int nowMs,
+  required int respawnCount,
+  required int maxRespawns,
+  required int silenceMs,
+}) {
+  final silent = lastEventMs == null || nowMs - lastEventMs > silenceMs;
+  return silent && respawnCount < maxRespawns;
+}
+
 /// Повторение при удержании стика: задержка первого срабатывания и интервал
 /// далее. Подобрано по ощущению навигации по сетке 3x3.
 const int kStickRepeatInitialDelayMs = 320;

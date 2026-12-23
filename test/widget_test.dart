@@ -8,6 +8,8 @@ import 'package:mwttt/gamepad.dart';
 import 'package:mwttt/gamepad_source.dart';
 import 'package:mwttt/main.dart';
 import 'package:mwttt/sound.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mwttt/updater.dart';
 
 /// Звук в тестах не нужен: плеер без аудиоустройства только мешает.
@@ -290,6 +292,29 @@ Widget appWithUpdate({ReleaseInfo? release}) => TicTacToeApp(
     await tester.pumpAndSettle();
     // Повторный запрос к FakeUpdateChecker снова вернул null — статус тот же.
     expect(find.text(expected), findsOneWidget);
+  });
+
+  testWidgets('403 от GitHub — статус показывает лимит API, а не общее «недоступен»', (tester) async {
+    // Регрессия: _checker — геттер без кэша, и lastError читался с другого
+    // экземпляра (всегда null), поэтому UI падал на общее «GitHub недоступен».
+    // Теперь _checkForUpdate захватывает один экземпляр до await.
+    await tester.pumpWidget(
+      TicTacToeApp(
+        soundPlayer: SilentSoundPlayer(),
+        gamepadSource: FakeGamepadSource(),
+        updateChecker: GithubUpdateChecker(
+          client: MockClient((request) async => http.Response('{}', 403)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text(
+        'Версия $kAppVersion — обновления: ошибка (лимит API GitHub (403, подожди или поставь токен) — тап для повторной проверки',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('актуальная версия — статус сообщает об этом', (tester) async {

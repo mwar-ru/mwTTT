@@ -1,6 +1,74 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mwttt/gamepad.dart';
 
+/// Watchdog молчания потока: решение о пересоздании контроллеров.
+group('shouldRespawnGamepads', () {
+  test('нет ни одного события — пересоздаём', () {
+    expect(
+      shouldRespawnGamepads(
+        lastEventMs: null,
+        nowMs: 1000,
+        respawnCount: 0,
+        maxRespawns: 3,
+        silenceMs: 10000,
+      ),
+      isTrue,
+    );
+  });
+
+  test('событие было недавно — поток жив, не пересоздаём', () {
+    expect(
+      shouldRespawnGamepads(
+        lastEventMs: 9000,
+        nowMs: 10000,
+        respawnCount: 0,
+        maxRespawns: 3,
+        silenceMs: 10000,
+      ),
+      isFalse,
+    );
+  });
+
+  test('молчание дольше порога — пересоздаём', () {
+    expect(
+      shouldRespawnGamepads(
+        lastEventMs: 1000,
+        nowMs: 11001,
+        respawnCount: 1,
+        maxRespawns: 3,
+        silenceMs: 10000,
+      ),
+      isTrue,
+    );
+  });
+
+  test('лимит пересозданий исчерпан — не трогаем', () {
+    expect(
+      shouldRespawnGamepads(
+        lastEventMs: null,
+        nowMs: 1000,
+        respawnCount: 3,
+        maxRespawns: 3,
+        silenceMs: 10000,
+      ),
+      isFalse,
+    );
+  });
+});
+
+group('isSignificantGamepadInput', () {
+  test('дрейф и неразобранное — не значимы', () {
+    expect(isSignificantGamepadInput(GamepadInputKind.stickNeutral), isFalse);
+    expect(isSignificantGamepadInput(GamepadInputKind.unknown), isFalse);
+  });
+
+  test('нажатия и выход за мёртвую зону — значимы', () {
+    expect(isSignificantGamepadInput(GamepadInputKind.dpadUp), isTrue);
+    expect(isSignificantGamepadInput(GamepadInputKind.confirm), isTrue);
+    expect(isSignificantGamepadInput(GamepadInputKind.stickRight), isTrue);
+  });
+});
+
 void main() {
   group('крестовина', () {
     test('нажатие dpad распознаётся', () {
