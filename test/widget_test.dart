@@ -311,7 +311,7 @@ Widget appWithUpdate({ReleaseInfo? release}) => TicTacToeApp(
 
     expect(
       find.text(
-        'Версия $kAppVersion — обновления: ошибка (лимит API GitHub (403, подожди или поставь токен) — тап для повторной проверки',
+        'Версия $kAppVersion — обновления: ошибка (лимит API GitHub (403, подожди или поставь токен)) — тап для повторной проверки',
       ),
       findsOneWidget,
     );
