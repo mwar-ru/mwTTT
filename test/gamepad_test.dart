@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mwttt/gamepad.dart';
 
+void main() {
 /// Watchdog молчания потока: решение о пересоздании контроллеров.
 group('shouldRespawnGamepads', () {
   test('нет ни одного события — пересоздаём', () {
@@ -69,7 +70,6 @@ group('isSignificantGamepadInput', () {
   });
 });
 
-void main() {
   group('крестовина', () {
     test('нажатие dpad распознаётся', () {
       expect(

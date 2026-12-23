@@ -241,7 +241,8 @@ class PluginGamepadSource implements GamepadSource {
           maxRespawns: _maxRespawns,
           silenceMs: _streamSilenceMs,
         )) {
-          if (_lastEventMs != null && now - _lastEventMs <= _streamSilenceMs) {
+          final lastEventMs = _lastEventMs;
+          if (lastEventMs != null && now - lastEventMs <= _streamSilenceMs) {
             AppLog.trace('gamepad: prime() пропущен (поток событий жив)');
           } else {
             AppLog.warn(
