@@ -34,7 +34,7 @@ export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.7.12';
+const String kAppVersion = '0.7.13';
 
 /// API-адрес последнего релиза репозитория.
 ///
@@ -278,13 +278,20 @@ abstract class UpdateChecker {
 
 /// [UpdateChecker] поверх GitHub Releases API.
 class GithubUpdateChecker implements UpdateChecker {
-  GithubUpdateChecker({http.Client? client, this.platform})
-    : _client = client ?? http.Client();
+  GithubUpdateChecker({
+    http.Client? client,
+    this.platform,
+    this.retryDelay = const Duration(seconds: 2),
+  }) : _client = client ?? http.Client();
 
   final http.Client _client;
 
   /// Платформа для выбора артефакта; по умолчанию — текущая.
   final TargetPlatform? platform;
+
+  /// Задержка перед повторной попыткой при сетевой ошибке (DNS на Android
+  /// при старте ещё может не быть готов). В тестах — Duration.zero.
+  final Duration retryDelay;
 
   /// Причина последней неудачи [check] (403 rate-limit, сеть, не-JSON).
   /// Пустая — ошибки не было. Нужна для диагностики «GitHub недоступен».
@@ -358,7 +365,7 @@ class GithubUpdateChecker implements UpdateChecker {
   ///
   /// Причину неудачи (403 rate-limit, сеть, не-JSON) записывает в [lastError],
   /// чтобы [check] мог показать пользователю, что именно не так.
-  Future<dynamic> _getJsonBody(Uri uri) async {
+  Future<dynamic> _getJsonBody(Uri uri, {bool retried = false}) async {
     http.Response? response;
     try {
       response = await _client.get(
@@ -370,9 +377,19 @@ class GithubUpdateChecker implements UpdateChecker {
         },
       ).whenComplete(() {});
     } catch (error) {
-      // Сети может не быть вовсе или соединение оборвалось: запоминаем
-      // конкретную причину (тип исключения + человекочитаемый текст), чтобы UI
-      // показал пользователю, что именно не так, а не просто «недоступен».
+      // Сети может не быть вовсе или соединение оборвалось. На Android при
+      // старте DNS ещё может не быть готов («no address associated with
+      // hostname») — повторяем один раз через retryDelay: если сеть
+      // поднимется, проверка даст «актуальна», а не пугающую ошибку на
+      // актуальной версии. Повтор только при сетевых ошибках, не при
+      // 403/404/5xx и не-JSON (они не лечатся повторным запросом).
+      if (!retried && _isRetryableNetworkError(error)) {
+        await Future<void>.delayed(retryDelay);
+        return _getJsonBody(uri, retried: true);
+      }
+      // Запоминаем конкретную причину (тип исключения + человекочитаемый
+      // текст), чтобы UI показал пользователю, что именно не так,
+      // а не просто «недоступен».
       lastError = _describeNetworkError(error);
       return null;
     }
@@ -403,6 +420,13 @@ class GithubUpdateChecker implements UpdateChecker {
     }
   }
 
+  /// Повторять ли запрос при такой сетевой ошибке: DNS/сокет/таймаут/TLS
+  /// на старте Android часто проходят со второй попытки.
+  bool _isRetryableNetworkError(Object error) =>
+      error is SocketException ||
+      error is TimeoutException ||
+      error is HttpException;
+
   /// Человекочитаемое описание сетевой ошибки по её типу.
   ///
   ///dart:io бросает [SocketException] (нет сети/DNS), [TimeoutException]
@@ -410,7 +434,13 @@ class GithubUpdateChecker implements UpdateChecker {
   /// понятную причину вместо голого runtimeType.
   String _describeNetworkError(Object error) {
     if (error is SocketException) {
-      return 'нет сети (${error.osError?.message ?? error.message})';
+      final message = error.osError?.message ?? error.message;
+      // DNS на Android при старте часто не готов: «no address associated
+      // with hostname». Пишем нейтрально, без технического английского.
+      if (message.contains('no address') || message.contains('hostname')) {
+        return 'нет сети (DNS недоступен)';
+      }
+      return 'нет сети ($message)';
     }
     if (error is TimeoutException) {
       return 'таймаут соединения с GitHub';
