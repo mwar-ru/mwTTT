@@ -34,7 +34,7 @@ export 'apk_downloader.dart' show kRepoOwner, kRepoName;
 ///
 /// Flutter не отдаёт версию из pubspec в рантайме, поэтому она дублируется
 /// здесь; тест сверяет её с pubspec.yaml и падает при расхождении.
-const String kAppVersion = '0.7.13';
+const String kAppVersion = '0.7.14';
 
 /// API-адрес последнего релиза репозитория.
 ///

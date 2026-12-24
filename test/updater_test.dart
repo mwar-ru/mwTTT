@@ -1,4 +1,4 @@
-import 'dart:io' show InternetAddress, SocketException;
+import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
@@ -31,10 +31,7 @@ void main() {
       client: MockClient((r) async {
         calls++;
         if (calls == 1) {
-          throw SocketException(
-            'no address associated with hostname',
-            address: InternetAddress('api.github.com'),
-          );
+          throw SocketException('no address associated with hostname');
         }
         return http.Response(_releaseListJson, 200);
       }),
@@ -48,10 +45,7 @@ void main() {
   test('постоянная DNS ошибка — нейтральная причина, не технический текст', () async {
     final c = GithubUpdateChecker(
       client: MockClient((r) async {
-        throw SocketException(
-          'no address associated with hostname',
-          address: InternetAddress('api.github.com'),
-        );
+        throw SocketException('no address associated with hostname');
       }),
       retryDelay: Duration.zero,
     );

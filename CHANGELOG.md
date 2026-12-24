@@ -4,6 +4,18 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 проект придерживается [семантического версионирования](https://semver.org/lang/ru/).
 
+## [0.7.14] - 2026-12-24
+
+### Fixed
+
+- **Тесты DNS-retry падали в CI (v0.7.13 не был опубликован).** В тестах
+  `SocketException` создавался с `address: InternetAddress('api.github.com')` —
+  конструктор требует IP-литерал и бросал `ArgumentError` до самого
+  `SocketException`, поэтому retry не срабатывал, а статус был «ошибка сети
+  (ArgumentError)». Теперь `SocketException` бросается без `address` — тесты
+  DNS-retry зелёные, повтор и нейтральный статус «нет сети (DNS недоступен)"
+  работают.
+
 ## [0.7.13] - 2026-12-24
 
 ### Fixed
