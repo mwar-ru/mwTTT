@@ -119,17 +119,24 @@ bool isSignificantGamepadInput(GamepadInputKind kind) =>
 
 /// Стоит ли пересоздавать контроллеры по watchdog'у молчания.
 ///
-/// Поток считается мёртвым, если значимого события не было дольше
-/// [silenceMs] (или не было ни одного), и лимит пересозданий
-/// [maxRespawns] ещё не исчерпан.
+/// Поток считается мёртвым, если события не было дольше [silenceMs]
+/// (или не было ни одного и контроллер найден давно), и лимит
+/// пересозданий [maxRespawns] ещё не исчерпан.
+///
+/// Если событий ещё не было ([lastEventMs] == null), молчание
+/// отсчитывается от момента находки контроллера ([foundAtMs]):
+/// сразу после подключения поток ещё не успел завёлся, и пересоздавать
+/// контроллеры через 2 с нельзя — именно это убивало поток в 0.7.14.
 bool shouldRespawnGamepads({
   required int? lastEventMs,
   required int nowMs,
   required int respawnCount,
   required int maxRespawns,
   required int silenceMs,
+  int? foundAtMs,
 }) {
-  final silent = lastEventMs == null || nowMs - lastEventMs > silenceMs;
+  final effectiveLast = lastEventMs ?? foundAtMs;
+  final silent = effectiveLast == null || nowMs - effectiveLast > silenceMs;
   return silent && respawnCount < maxRespawns;
 }
 

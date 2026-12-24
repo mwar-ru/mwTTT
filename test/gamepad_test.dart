@@ -55,6 +55,37 @@ group('shouldRespawnGamepads', () {
       isFalse,
     );
   });
+
+  test('событий ещё нет, но контроллер только что найден — не пересоздаём', () {
+    // Лог 0.7.14: единственное событие было дрейфом оси 0.0117, метка
+    // осталась null, и watchdog пересоздавал контроллеры каждые 2 с.
+    // Молчание без событий отсчитывается от находки, а не от старта.
+    expect(
+      shouldRespawnGamepads(
+        lastEventMs: null,
+        nowMs: 2000,
+        respawnCount: 0,
+        maxRespawns: 3,
+        silenceMs: 10000,
+        foundAtMs: 1000,
+      ),
+      isFalse,
+    );
+  });
+
+  test('контроллер найден давно и событий не было — пересоздаём', () {
+    expect(
+      shouldRespawnGamepads(
+        lastEventMs: null,
+        nowMs: 12001,
+        respawnCount: 0,
+        maxRespawns: 3,
+        silenceMs: 10000,
+        foundAtMs: 1000,
+      ),
+      isTrue,
+    );
+  });
 });
 
 group('isSignificantGamepadInput', () {

@@ -95,7 +95,19 @@ class PluginGamepadSource implements GamepadSource {
   /// умирает после первого события (лог 0.6.8–0.7.3: одно сырое событие и
   /// тишина). По молчанию потока мы отличаем «игрок не трогает контроллер»
   /// от «поток умер», хотя надёжнее всегда держать активный слушатель.
+  ///
+  /// Обновляется на ЛЮБОМ событии (включая дрейф осей внутри мёртвой зоны):
+  /// если единственное событие — дрейф 0.0117, метка всё равно ставится,
+  /// иначе watchdog счёл поток мёртвым при null и пересоздавал контроллеры
+  /// каждые 2 с (лог 0.7.14).
   int? _lastEventMs;
+
+  /// Время находки контроллера (в мс от DateTime.now()).
+  ///
+  /// Пока событий ещё не было, молчание watchdog'а отсчитывается от находки:
+  /// сразу после подключения поток ещё не успел завёлся, и пересоздавать
+  /// контроллеры нельзя.
+  int? _foundAtMs;
 
   /// Порог молчания потока, после которого контроллер пересоздаётся.
   ///
@@ -231,17 +243,19 @@ class PluginGamepadSource implements GamepadSource {
       // вернуть живой поток событий.
       if (_foundPads) {
         final now = DateTime.now().millisecondsSinceEpoch;
-        // Нет ни одного события ни разу — поток не завёлся вовсе.
-        // Есть события, но давно — поток умер после них. Дрейф осей сюда
-        // не попадает: _lastEventMs обновляется только значимыми событиями.
+        // Нет ни одного события ни разу — молчание отсчитывается от находки
+        // контроллера (_foundAtMs): сразу после подключения поток ещё не
+        // завёлся, и пересоздавать нельзя. Есть события, но давно — поток
+        // умер после них.
         if (!shouldRespawnGamepads(
           lastEventMs: _lastEventMs,
           nowMs: now,
           respawnCount: _respawnCount,
           maxRespawns: _maxRespawns,
           silenceMs: _streamSilenceMs,
+          foundAtMs: _foundAtMs,
         )) {
-          final lastEventMs = _lastEventMs;
+          final lastEventMs = _lastEventMs ?? _foundAtMs;
           if (lastEventMs != null && now - lastEventMs <= _streamSilenceMs) {
             AppLog.trace('gamepad: prime() пропущен (поток событий жив)');
           } else {
@@ -313,10 +327,12 @@ class PluginGamepadSource implements GamepadSource {
 
       _emptyStreak = 0;
       _foundPads = true;
-      // Поток заново завёлся: лимит пересозданий для следующего простоя
-      // начинается с нуля, иначе 3 молчания за всю жизнь приложения
-      // навсегда отключали watchdog.
-      _respawnCount = 0;
+      // Момент находки: пока событий ещё не было, молчание watchdog'а
+      // отсчитывается от него (поток после подключения ещё не завёлся).
+      // Лимит пересозданий здесь НЕ сбрасываем: иначе каждый успешный
+      // list() обнулял счётчик, и watchdog пересоздавал контроллеры
+      // бесконечно (лог 0.7.14). Сброс — только при реальном вводе.
+      _foundAtMs = DateTime.now().millisecondsSinceEpoch;
       final first = pads.first;
       final name = first.name;
       // Производитель узнаётся только из list(): события подключения его не
@@ -418,15 +434,16 @@ class PluginGamepadSource implements GamepadSource {
       _rawSub = gp.Gamepads.events.listen(
         (event) {
           _rawEventCount++;
-          // Только значимое событие — признак живого потока: нажатая
-          // кнопка (value > 0) или ось за мёртвой зоной. Дрейф осей
-          // (например 0.0196) и отпускание кнопок watchdog не обновляют,
-          // иначе периодический дрейф маскировал бы мёртвый слушатель.
+          // Метка последнего события — на любом событии, включая дрейф
+          // осей: если единственное событие — дрейф 0.0117, поток жив, и
+          // watchdog не должен пересоздавать контроллеры (лог 0.7.14).
+          // Лимит пересозданий сбрасывает только значимый ввод: нажатая
+          // кнопка (value > 0) или ось за мёртвой зоной.
+          _lastEventMs = DateTime.now().millisecondsSinceEpoch;
           final significant = event.type == gp.KeyType.button
               ? event.value > 0.0
               : event.value.abs() > kGamepadDeadZone;
           if (significant) {
-            _lastEventMs = DateTime.now().millisecondsSinceEpoch;
             _respawnCount = 0;
           }
           // ПЕРВОЕ событие любого типа — главный сигнал, что поток жив.
@@ -472,12 +489,13 @@ class PluginGamepadSource implements GamepadSource {
       value: event.value,
       deadZone: kGamepadDeadZone,
     );
-    // Только значимое событие — признак живого потока: дрейф осей внутри
-    // мёртвой зоны (stickNeutral) и unknown сюда не попадают, иначе
-    // периодический дрейф маскировал бы мёртвый слушатель и watchdog
-    // никогда не пересоздал бы контроллер.
+    // Метка последнего события — на любом событии, включая дрейф осей
+    // внутри мёртвой зоны (stickNeutral) и unknown: если единственное
+    // событие — дрейф 0.0117, поток жив, и watchdog не должен
+    // пересоздавать контроллеры (лог 0.7.14). Лимит пересозданий
+    // сбрасывает только значимый ввод.
+    _lastEventMs = DateTime.now().millisecondsSinceEpoch;
     if (isSignificantGamepadInput(kind)) {
-      _lastEventMs = DateTime.now().millisecondsSinceEpoch;
       // Поток ожил: лимит пересозданий для следующего простоя с нуля.
       _respawnCount = 0;
     }
