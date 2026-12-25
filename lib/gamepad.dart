@@ -70,8 +70,10 @@ GamepadInputKind parseGamepadInput({
       case 'b':
         return GamepadInputKind.cancel;
       case 'start':
+      case 'menu':
         return GamepadInputKind.options;
       case 'select':
+      case 'view':
       case 'back':
         return GamepadInputKind.select;
       default:

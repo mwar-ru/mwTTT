@@ -16,6 +16,7 @@ import 'desktop_updater.dart';
 import 'game.dart';
 import 'gamepad.dart';
 import 'gamepad_source.dart';
+import 'xinput_source.dart';
 import 'logger.dart';
 
 import 'sound.dart';
@@ -464,7 +465,21 @@ class _HomePageState extends State<HomePage> {
     }
     AppLog.stage('инициализация геймпада');
     try {
-      final source = widget.gamepadSource ?? PluginGamepadSource();
+      if (widget.gamepadSource != null) {
+        return widget.gamepadSource!;
+      }
+      // На Windows основной источник — XInput (xinput*.dll): Steam
+      // виртуализирует DualSense именно через XInput, а Windows.Gaming.Input
+      // (плагин gamepads) такой ввод не отдаёт (логи 0.6.8–0.7.16).
+      // Если DLL недоступна — откатываемся на плагин.
+      if (!kIsWeb && Platform.isWindows) {
+        final xinput = XInputGamepadSource.tryCreate();
+        if (xinput != null) {
+          AppLog.stage('геймпад готов: ${xinput.runtimeType}');
+          return xinput;
+        }
+      }
+      final source = PluginGamepadSource();
       AppLog.stage('геймпад готов: ${source.runtimeType}');
       return source;
     } catch (error, stack) {

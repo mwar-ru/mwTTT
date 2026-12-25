@@ -1,7 +1,7 @@
 name: mwttt
 description: Минималистичные крестики-нолики (hot-seat) для Windows, Linux и Android.
 publish_to: 'none'
-version: 0.7.16+42
+version: 0.7.17+43
 
 environment:
   sdk: '>=3.9.0 <4.0.0'
@@ -21,6 +21,8 @@ dependencies:
   path_provider: ^2.1.5
   # Распаковка zip/tar.gz обновления встроенным помощником (без скриптов).
   archive: ^4.8.0
+  # FFI: геймпад на Windows через xinput*.dll (calloc для буферов опроса).
+  ffi: ^2.1.0
 
 dev_dependencies:
   flutter_test:

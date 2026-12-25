@@ -4,6 +4,20 @@
 Формат основан на [Keep a Changelog](https://keepachangelog.com/ru/1.1.0/),
 проект придерживается [семантического версионирования](https://semver.org/lang/ru/).
 
+## [0.7.17] - 2026-12-25
+
+### Changed
+
+- **Windows: основной источник геймпада — XInput (xinput*.dll) через FFI.**
+  Steam виртуализирует DualSense именно через XInput, а Windows.Gaming.Input
+  (плагин gamepads) такой ввод не отдаёт: поток молчал после первого события
+  (логи 0.6.8–0.7.16). Теперь опрос всех 4 слотов идёт каждые 8 мс напрямую
+  через `XInputGetState`/`XInputGetCapabilities` (fallback
+  `xinput1_4 → xinput9_1_0 → xinput1_3`); если DLL недоступна — откат на
+  плагин gamepads. Плагин оставлен для не-Windows. Тесты: `diffXInputState`
+  (edge-detection кнопок, мёртвая зона 0.6, нейтраль стика один раз) и
+  `XInputGamepadSource.pollOnce` на фейке XInput.
+
 ## [0.7.16] - 2026-12-25
 
 ### Fixed

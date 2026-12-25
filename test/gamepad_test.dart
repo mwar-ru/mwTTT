@@ -216,11 +216,19 @@ group('isSignificantGamepadInput', () {
         parseGamepadInput(button: 'start', value: 1.0),
         GamepadInputKind.options,
       );
+      expect(
+        parseGamepadInput(button: 'menu', value: 1.0),
+        GamepadInputKind.options,
+      );
     });
 
     test('back/select — переключение звука', () {
       expect(
         parseGamepadInput(button: 'back', value: 1.0),
+        GamepadInputKind.select,
+      );
+      expect(
+        parseGamepadInput(button: 'view', value: 1.0),
         GamepadInputKind.select,
       );
     });
