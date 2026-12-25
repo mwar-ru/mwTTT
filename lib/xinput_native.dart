@@ -40,7 +40,7 @@ const int xInputErrorGenFailure = 31;
 const int xInputMaxSlots = 4;
 
 @ffi.Packed(1)
-abstract class XInputGamepad extends ffi.Struct {
+final class XInputGamepad extends ffi.Struct {
   @ffi.Uint16()
   external int wButtons;
 
@@ -64,7 +64,7 @@ abstract class XInputGamepad extends ffi.Struct {
 }
 
 @ffi.Packed(1)
-abstract class XInputState extends ffi.Struct {
+final class XInputState extends ffi.Struct {
   @ffi.Uint32()
   external int dwPacketNumber;
 
@@ -72,7 +72,7 @@ abstract class XInputState extends ffi.Struct {
 }
 
 @ffi.Packed(1)
-abstract class XInputCapabilities extends ffi.Struct {
+final class XInputCapabilities extends ffi.Struct {
   @ffi.Uint8()
   external int type;
 

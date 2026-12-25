@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mwttt/gamepad.dart';
 import 'package:mwttt/xinput.dart';

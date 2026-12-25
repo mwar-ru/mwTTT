@@ -67,14 +67,6 @@ class XInputGamepadSource implements GamepadSource {
     return XInputGamepadSource(backend: native);
   }
 
-  XInputBackend get _requireBackend {
-    final backend = _backend ??= XInputNative.tryCreate();
-    if (backend == null) {
-      throw StateError('XInput недоступен: DLL не загружена');
-    }
-    return backend;
-  }
-
   @override
   Stream<GamepadInputKind> get inputs => _inputs.stream;
 
