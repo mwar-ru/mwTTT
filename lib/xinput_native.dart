@@ -182,7 +182,7 @@ class XInputNative implements XInputBackend {
     // Читаем байтами напрямую: раскладка XINPUT_STATE фиксированная, и
     // wButtons (оффсет 4) не зависит от вложенной FFI-структуры.
     return parseXInputStateBytes(
-      List<int>.generate(ffi.sizeOf<XInputState>(), buffer.elementAt),
+      List<int>.generate(ffi.sizeOf<XInputState>(), (i) => buffer[i]),
     );
   }
 
@@ -193,7 +193,10 @@ class XInputNative implements XInputBackend {
     final result = _getCapabilities(slot, 0, buffer.cast<XInputCapabilities>());
     if (result != xInputErrorSuccess) return null;
     return parseXInputCapabilitiesBytes(
-      List<int>.generate(ffi.sizeOf<XInputCapabilities>(), buffer.elementAt),
+      List<int>.generate(
+        ffi.sizeOf<XInputCapabilities>(),
+        (i) => buffer[i],
+      ),
     );
   }
 
