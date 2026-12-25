@@ -51,7 +51,7 @@ GamepadInputKind parseGamepadInput({
   String? button,
   String? axis,
   double value = 0.0,
-  double deadZone = 0.6,
+  double deadZone = kGamepadDeadZone,
 }) {
   // Кнопка: значение 0.0 — это отпускание, игнорируем.
   if (button != null && value > 0.0) {
@@ -147,8 +147,11 @@ bool shouldRespawnGamepads({
 const int kStickRepeatInitialDelayMs = 320;
 const int kStickRepeatIntervalMs = 160;
 
-/// Порог мёртвой зоны по умолчанию (типичный для джойстиков).
-const double kGamepadDeadZone = 0.6;
+/// Порог мёртвой зоны по умолчанию. Снижен с 0.6 до 0.15: на 0.6 стик
+/// срабатывал только при отклонении > 60% (~19660/32767), а реальный ввод
+/// (дрейф и лёгкие касания) терялся в зоне. 0.15 (~4900) — типичный порог
+/// для Xbox/Steam: дрейф покоя ~400 всё ещё игнорируется.
+const double kGamepadDeadZone = 0.15;
 
 /// Состояние подключения контроллера.
 ///

@@ -114,8 +114,21 @@ void main() {
     });
 
     test('внутри мёртвой зоны — тишина', () {
-      expect(diffXInputState(null, _state(leftStickX: 10000)), isEmpty);
-      expect(diffXInputState(null, _state(leftStickY: -10000)), isEmpty);
+      // 4000/32767 ≈ 0.12 < 0.15 (kGamepadDeadZone): дрейф покоя тихий.
+      expect(diffXInputState(null, _state(leftStickX: 4000)), isEmpty);
+      expect(diffXInputState(null, _state(leftStickY: -4000)), isEmpty);
+    });
+
+    test('умеренное отклонение за зоной даёт направление', () {
+      // 6000/32767 ≈ 0.18 > 0.15: раньше при пороге 0.6 это терялось.
+      expect(
+        diffXInputState(null, _state(leftStickX: 6000)),
+        [GamepadInputKind.stickRight],
+      );
+      expect(
+        diffXInputState(null, _state(leftStickY: -6000)),
+        [GamepadInputKind.stickDown],
+      );
     });
 
     test('удержание в отклонённом состоянии не дублируется', () {

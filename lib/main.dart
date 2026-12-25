@@ -872,6 +872,7 @@ class _HomePageState extends State<HomePage> {
   /// удержания (иначе сетку 3x3 приходилось бы «тыкать» джойстиком).
   void _onGamepadInput(GamepadInputKind kind) {
     if (!mounted) return;
+    AppLog.trace('gamepad: нормализованный ввод: $kind');
 
     switch (kind) {
       case GamepadInputKind.dpadUp:

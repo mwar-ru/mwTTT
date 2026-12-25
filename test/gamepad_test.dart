@@ -155,10 +155,10 @@ group('isSignificantGamepadInput', () {
       // должно: возвращается stickNeutral (сигнал «стика нет»), а не
       // stickLeft/stickRight/stickUp/stickDown.
       for (final kind in <GamepadInputKind>[
-        parseGamepadInput(axis: 'leftStickX', value: 0.3),
-        parseGamepadInput(axis: 'leftStickX', value: -0.3),
-        parseGamepadInput(axis: 'leftStickY', value: 0.55),
-        parseGamepadInput(axis: 'leftStickY', value: -0.55),
+        parseGamepadInput(axis: 'leftStickX', value: 0.1),
+        parseGamepadInput(axis: 'leftStickX', value: -0.1),
+        parseGamepadInput(axis: 'leftStickY', value: 0.14),
+        parseGamepadInput(axis: 'leftStickY', value: -0.14),
       ]) {
         expect(
           kind,
