@@ -1,22 +1,12 @@
-/// Проверка подготовки автообновления десктопа.
+/// Проверка запуска встроенного помощника автообновления десктопа.
 ///
-/// Реальные процессы и запись в каталог приложения не запускаются: путь
-/// скрипта передаётся в хук [ScriptRunner], а выбор архива проверяется по
-/// флагам платформы.
-import 'dart:io';
-
+/// Реальный процесс не запускается: аргументы передаются в хук
+/// [HelperRunner], а выбор архива проверяется по флагам платформы.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mwttt/desktop_updater.dart';
-import 'package:mwttt/update_scripts.dart';
+import 'package:mwttt/update_apply.dart';
 
 void main() {
-  late Directory temp;
-
-  setUp(() => temp = Directory.systemTemp.createTempSync('mwttt-update'));
-  tearDown(() {
-    if (temp.existsSync()) temp.deleteSync(recursive: true);
-  });
-
   group('выбор архива по платформе', () {
     test('Windows — zip', () {
       expect(
@@ -37,101 +27,91 @@ void main() {
     });
   });
 
-  group('каталог обновления', () {
-    test('создаётся внутри переданного каталога', () {
-      final dir = updateStagingDirectory(temp.path);
-
-      expect(dir.path, startsWith(temp.path));
-      expect(dir.path, contains(kUpdateStagingDirName));
-    });
-
-    test('убирается cleanupStaging', () {
-      final dir = updateStagingDirectory(temp.path);
-      dir.createSync(recursive: true);
-      File('${dir.path}${Platform.pathSeparator}x').writeAsStringSync('x');
-
-      cleanupStaging(temp.path);
-
-      expect(dir.existsSync(), isFalse);
-    });
-
-    test('отсутствие каталога не бросает исключений', () {
-      expect(() => cleanupStaging(temp.path), returnsNormally);
-    });
-  });
-
   group('запуск помощника', () {
-    test('хук получает путь к скрипту', () {
-      String? captured;
+    test('хук получает флаг, архив и каталог приложения', () {
+      List<String>? captured;
 
-      final ok = launchApplyScript(
-        '/tmp/mwttt-apply.sh',
-        runner: (path) {
-          captured = path;
+      final ok = launchApplyHelper(
+        '/tmp/mwttt-windows.zip',
+        r'C:\games\mwttt',
+        runner: (arguments) {
+          captured = arguments;
           return true;
         },
       );
 
       expect(ok, isTrue);
-      expect(captured, '/tmp/mwttt-apply.sh');
+      expect(captured, <String>[
+        kApplyUpdateFlag,
+        '/tmp/mwttt-windows.zip',
+        r'C:\games\mwttt',
+      ]);
     });
 
     test('исключение в хуке не роняет вызывающий код', () {
-      final ok = launchApplyScript(
-        '/tmp/mwttt-apply.sh',
-        runner: (_) => throw StateError('нет bash'),
+      final ok = launchApplyHelper(
+        '/tmp/a.zip',
+        '/opt/mwttt',
+        runner: (_) => throw StateError('нет процесса'),
+      );
+
+      expect(ok, isFalse);
+    });
+
+    test('хук, вернувший false, даёт false', () {
+      final ok = launchApplyHelper(
+        '/tmp/a.zip',
+        '/opt/mwttt',
+        runner: (_) => false,
       );
 
       expect(ok, isFalse);
     });
   });
 
-  group('запись скрипта-помощника', () {
-    test('скрипт создаётся в каталоге обновления', () async {
-      final result = await writeApplyScript(
-        archivePath: '${temp.path}${Platform.pathSeparator}a.zip',
-        appDirectory: temp.path,
-        isWindows: true,
-        isLinux: false,
-      );
+  group('распознавание режима помощника', () {
+    test('флаг с архивом и каталогом', () {
+      final request = parseApplyUpdateArgs(<String>[
+        kApplyUpdateFlag,
+        '/tmp/a.zip',
+        r'C:\games\mwttt',
+      ]);
 
-      expect(result.ok, isTrue);
-      expect(result.scriptPath, isNotNull);
-      expect(result.scriptPath, contains(kUpdateStagingDirName));
-      expect(File(result.scriptPath!).existsSync(), isTrue);
-      // Тело скрипта содержит путь к архиву.
-      expect(
-        File(result.scriptPath!).readAsStringSync(),
-        contains('a.zip'),
-      );
+      expect(request, isNotNull);
+      expect(request!.archivePath, '/tmp/a.zip');
+      expect(request.appDirectory, r'C:\games\mwttt');
     });
 
-    test('Linux-скрипт выбирается по флагу платформы', () async {
-      final result = await writeApplyScript(
-        archivePath: '${temp.path}${Platform.pathSeparator}a.tar.gz',
-        appDirectory: temp.path,
-        isWindows: false,
-        isLinux: true,
-      );
-
-      expect(result.ok, isTrue);
-      expect(result.scriptPath, endsWith(kLinuxScriptName));
+    test('без флага — обычное приложение', () {
+      expect(parseApplyUpdateArgs(const <String>[]), isNull);
+      expect(parseApplyUpdateArgs(const <String>['--help']), isNull);
     });
 
-    test('недоступный каталог — понятная ошибка, без исключения', () async {
-      // Файл вместо каталога: создание скрипта внутри обязательно упадёт.
-      final blocker = File('${temp.path}${Platform.pathSeparator}blocker')
-        ..writeAsStringSync('x');
+    test('неполные аргументы — обычное приложение', () {
+      expect(parseApplyUpdateArgs(<String>[kApplyUpdateFlag, '/tmp/a.zip']), isNull);
+      expect(parseApplyUpdateArgs(<String>[kApplyUpdateFlag, '', '/x']), isNull);
+    });
 
-      final result = await writeApplyScript(
-        archivePath: '${temp.path}${Platform.pathSeparator}a.zip',
-        appDirectory: blocker.path,
-        isWindows: true,
-        isLinux: false,
-      );
+    test('флаг может стоять не первым', () {
+      final request = parseApplyUpdateArgs(<String>[
+        '--verbose',
+        kApplyUpdateFlag,
+        '/tmp/a.tar.gz',
+        '/opt/mwttt',
+      ]);
 
-      expect(result.ok, isFalse);
-      expect(result.message, isNotNull);
+      expect(request, isNotNull);
+      expect(request!.archivePath, '/tmp/a.tar.gz');
+    });
+  });
+
+  group('имя исполняемого файла', () {
+    test('Windows — mwttt.exe', () {
+      expect(exeNameForPlatform(isWindows: true, isLinux: false), kWindowsExeName);
+    });
+
+    test('Linux — mwttt', () {
+      expect(exeNameForPlatform(isWindows: false, isLinux: true), kLinuxExeName);
     });
   });
 }

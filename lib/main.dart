@@ -19,6 +19,7 @@ import 'gamepad_source.dart';
 import 'logger.dart';
 
 import 'sound.dart';
+import 'update_apply.dart';
 import 'updater.dart';
 
 /// Цвета символов на клетке.
@@ -36,7 +37,15 @@ const Color kUpdateAccent = Color(0xFF4DD0E1);
 /// null — расхождений нет или платформа не десктопная.
 BundleCheck? _bundleCheck;
 
-void main() {
+void main(List<String> args) {
+  // Режим помощника обновления: второй экземпляр EXE со флагом
+  // --mwttt-apply-update. UI не поднимаем: дождаться выхода родителя,
+  // заменить файлы и запустить новую версию.
+  final applyRequest = parseApplyUpdateArgs(args);
+  if (applyRequest != null) {
+    unawaited(_runApplyHelper(applyRequest));
+    return;
+  }
   // Лог открываем ПЕРВЫМ делом: если окно пустое, единственная зацепка —
   // записи в файле рядом с EXE. До runApp и на каждом этапе пишем сюда же.
   AppLog.init();
@@ -96,6 +105,19 @@ void main() {
   WidgetsBinding.instance.addPostFrameCallback((_) {
     AppLog.stage('первый кадр отрисован');
   });
+}
+
+/// Режим помощника обновления: дождаться выхода родителя, заменить файлы
+/// и запустить новую версию. UI не поднимаем.
+Future<void> _runApplyHelper(ApplyUpdateRequest request) async {
+  AppLog.init();
+  AppLog.stage('обновление: режим помощника');
+  final ok = await applyDesktopUpdate(
+    archivePath: request.archivePath,
+    appDirectory: request.appDirectory,
+  );
+  AppLog.close();
+  exit(ok ? 0 : 1);
 }
 
 /// Печатает ошибку в консоль (видна при запуске EXE из терминала) и
@@ -713,31 +735,9 @@ class _HomePageState extends State<HomePage> {
       return;
     }
 
-    final isWindows = Platform.isWindows;
-    final isLinux = Platform.isLinux;
-    final prepared = await writeApplyScript(
-      archivePath: path,
-      appDirectory: appDirectory,
-      isWindows: isWindows,
-      isLinux: isLinux,
-    );
-    if (!prepared.ok || prepared.scriptPath == null) {
-      if (!mounted) return;
-      setState(() {
-        _download = DownloadProgress(
-          error: prepared.message ?? 'обновление не подготовлено',
-          path: path,
-        );
-      });
-      return;
-    }
-
-    final started = launchApplyScript(prepared.scriptPath!);
-    AppLog.stage(
-      'обновление: помощник запущен=$started (${prepared.scriptPath})',
-    );
+    final started = launchApplyHelper(path, appDirectory);
+    AppLog.stage('обновление: помощник запущен=$started ($path)');
     if (!started) {
-      cleanupStaging(appDirectory);
       if (!mounted) return;
       setState(() {
         _download = const DownloadProgress(
@@ -749,11 +749,8 @@ class _HomePageState extends State<HomePage> {
 
     if (!mounted) return;
     // Помощник дождётся выхода и подменит файлы: приложение завершается
-    // само, поэтому UI больше не обновляем.
-    unawaited(Future<void>.delayed(
-      const Duration(milliseconds: 400),
-      () => exit(0),
-    ));
+    // сразу, поэтому UI больше не обновляем.
+    exit(0);
   }
 
   /// Отменить скачивание.
