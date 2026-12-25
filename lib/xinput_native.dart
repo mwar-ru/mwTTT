@@ -179,15 +179,10 @@ class XInputNative implements XInputBackend {
     final buffer = _stateBuffers[slot];
     final result = _getState(slot, buffer.cast<XInputState>());
     if (result != xInputErrorSuccess) return null;
-    final pad = buffer.cast<XInputState>().ref.gamepad;
-    return XInputRawState(
-      buttons: pad.wButtons,
-      leftTrigger: pad.bLeftTrigger,
-      rightTrigger: pad.bRightTrigger,
-      leftStickX: pad.sThumbLX,
-      leftStickY: pad.sThumbLY,
-      rightStickX: pad.sThumbRX,
-      rightStickY: pad.sThumbRY,
+    // Читаем байтами напрямую: раскладка XINPUT_STATE фиксированная, и
+    // wButtons (оффсет 4) не зависит от вложенной FFI-структуры.
+    return parseXInputStateBytes(
+      List<int>.generate(ffi.sizeOf<XInputState>(), buffer.elementAt),
     );
   }
 
@@ -197,12 +192,8 @@ class XInputNative implements XInputBackend {
     final buffer = _capabilityBuffers[slot];
     final result = _getCapabilities(slot, 0, buffer.cast<XInputCapabilities>());
     if (result != xInputErrorSuccess) return null;
-    final caps = buffer.cast<XInputCapabilities>().ref;
-    return XInputCapabilitiesInfo(
-      type: caps.type,
-      subtype: caps.subtype,
-      flags: caps.flags,
-      buttons: caps.gamepad.wButtons,
+    return parseXInputCapabilitiesBytes(
+      List<int>.generate(ffi.sizeOf<XInputCapabilities>(), buffer.elementAt),
     );
   }
 

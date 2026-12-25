@@ -116,6 +116,41 @@ const int xInputButtonB = 0x2000;
 const int xInputButtonX = 0x4000;
 const int xInputButtonY = 0x8000;
 
+/// Разбор сырого буфера XINPUT_STATE по байтам (little-endian).
+///
+/// Читаем напрямую из буфера, минуя вложенную FFI-структуру: раскладка
+/// фиксированная (dwPacketNumber 4, wButtons 2, триггеры по 1, стики по 2),
+/// поэтому чтение байтами надёжнее и не зависит от выравнивания вложенных
+/// Packed-структур.
+XInputRawState parseXInputStateBytes(List<int> bytes) {
+  int u16(int offset) => bytes[offset] | (bytes[offset + 1] << 8);
+  int i16(int offset) {
+    final value = u16(offset);
+    return value >= 0x8000 ? value - 0x10000 : value;
+  }
+  return XInputRawState(
+    buttons: u16(4),
+    leftTrigger: bytes[6],
+    rightTrigger: bytes[7],
+    leftStickX: i16(8),
+    leftStickY: i16(10),
+    rightStickX: i16(12),
+    rightStickY: i16(14),
+  );
+}
+
+/// Разбор буфера XINPUT_CAPABILITIES по байтам (little-endian).
+///
+/// type 0, subtype 1, flags 2..3, затем блок XINPUT_GAMEPAD: wButtons 4..5.
+XInputCapabilitiesInfo parseXInputCapabilitiesBytes(List<int> bytes) {
+  return XInputCapabilitiesInfo(
+    type: bytes[0],
+    subtype: bytes[1],
+    flags: bytes[2] | (bytes[3] << 8),
+    buttons: bytes[4] | (bytes[5] << 8),
+  );
+}
+
 /// Направление оси: -1, 0 или 1 с учётом мёртвой зоны.
 int _axisDirection(int raw, double deadZone) {
   final value = raw / 32767.0;

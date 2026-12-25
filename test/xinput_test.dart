@@ -173,6 +173,49 @@ void main() {
     });
   });
 
+  group('parseXInputStateBytes', () {
+    test('кнопки, триггеры и стики читаются по фиксированным оффсетам', () {
+      // dwPacketNumber 1, wButtons A|B, триггеры 10/20, левый стик (1000, -1000).
+      final bytes = [
+        1, 0, 0, 0, // dwPacketNumber
+        0x00, 0x30, // wButtons = 0x3000 (A|B)
+        10, 20, // триггеры
+        0xE8, 0x03, // leftStickX = 1000
+        0x18, 0xFC, // leftStickY = -1000
+        0, 0, 0, 0, // правый стик нейтрален
+      ];
+      final state = parseXInputStateBytes(bytes);
+      expect(state.buttons, 0x3000);
+      expect(state.leftTrigger, 10);
+      expect(state.rightTrigger, 20);
+      expect(state.leftStickX, 1000);
+      expect(state.leftStickY, -1000);
+      expect(state.rightStickX, 0);
+    });
+
+    test('отрицательные значения стиков восстанавливаются из int16', () {
+      final bytes = List<int>.filled(16, 0);
+      bytes[8] = 0x00;
+      bytes[9] = 0x80; // -32768
+      bytes[10] = 0xFF;
+      bytes[11] = 0x7F; // 32767
+      final state = parseXInputStateBytes(bytes);
+      expect(state.leftStickX, -32768);
+      expect(state.leftStickY, 32767);
+    });
+  });
+
+  group('parseXInputCapabilitiesBytes', () {
+    test('тип, подтип, флаги и кнопки', () {
+      final bytes = [0, 1, 0x01, 0x00, 0x00, 0x10, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+      final caps = parseXInputCapabilitiesBytes(bytes);
+      expect(caps.type, 0);
+      expect(caps.subtype, 1);
+      expect(caps.flags, 1);
+      expect(caps.buttons, 0x1000);
+    });
+  });
+
   group('XInputGamepadSource.pollOnce', () {
     test('подключение: статус connected, ввод эмиттится', () async {
       final backend = _FakeBackend();

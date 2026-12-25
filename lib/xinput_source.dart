@@ -136,7 +136,8 @@ class XInputGamepadSource implements GamepadSource {
     if (_pollCount % 625 == 0) {
       AppLog.info(
         'XInput: heartbeat — опросов $_pollCount, активный слот $_activeSlot, '
-        'молчание подряд: $_silentPolls опрос(ов)',
+        'молчание подряд: $_silentPolls опрос(ов), '
+        'последнее состояние: ${_previous[_activeSlot] ?? 'нет'}',
       );
     }
     if (firstConnected == null) {
