@@ -13,7 +13,6 @@
 /// логика помощника — в `update_apply.dart`, а здесь только запуск процесса.
 library;
 
-import 'dart:async';
 import 'dart:io';
 
 import 'logger.dart';
@@ -59,37 +58,5 @@ Future<bool> launchApplyHelper(String archivePath, String appDirectory, {HelperR
 }
 
 /// Реальный запуск помощника, который доживёт до выхода приложения.
-Future<bool> _runDetached(List<String> arguments) async {
-  final executable = Platform.resolvedExecutable;
-  try {
-    final process = await Process.start(
-      executable,
-      arguments,
-      mode: ProcessStartMode.detached,
-    );
-    unawaited(process.exitCode.then(
-      (_) {},
-      onError: (Object error) {
-        AppLog.warn('обновление: detached-процесс не поднялся ($error)');
-      },
-    ));
-    return true;
-  } catch (detachedError) {
-    AppLog.warn(
-      'обновление: detached недоступен ($detachedError), запускаю обычным процессом',
-    );
-  }
-  try {
-    final process = await Process.start(executable, arguments);
-    unawaited(process.exitCode.then(
-      (_) {},
-      onError: (Object error) {
-        AppLog.error('обновление: помощник не запустился', error);
-      },
-    ));
-    return true;
-  } catch (error) {
-    AppLog.error('обновление: помощник не запустился', error);
-    return false;
-  }
-}
+Future<bool> _runDetached(List<String> arguments) =>
+    launchProcessDetached(Platform.resolvedExecutable, arguments);

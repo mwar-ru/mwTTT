@@ -109,6 +109,41 @@ void main() {
     });
   });
 
+  group('launchProcessDetached', () {
+    test('успешный detached — ровно один запуск, без fallback', () async {
+      var calls = 0;
+      ProcessStartMode? usedMode;
+      final ok = await launchProcessDetached('mwttt.exe', const <String>[], starter: (exe, args, {workingDirectory, mode = ProcessStartMode.normal}) async {
+        calls++;
+        usedMode = mode;
+        return _FakeProcess();
+      });
+      expect(ok, isTrue);
+      expect(calls, 1);
+      expect(usedMode, ProcessStartMode.detached);
+    });
+
+    test('ошибка detached — fallback обычным процессом', () async {
+      final modes = <ProcessStartMode>[];
+      final ok = await launchProcessDetached('mwttt.exe', const <String>[], starter: (exe, args, {workingDirectory, mode = ProcessStartMode.normal}) async {
+        modes.add(mode);
+        if (mode == ProcessStartMode.detached) {
+          throw StateError('detached недоступен');
+        }
+        return _FakeProcess();
+      });
+      expect(ok, isTrue);
+      expect(modes, [ProcessStartMode.detached, ProcessStartMode.normal]);
+    });
+
+    test('обе попытки упали — false', () async {
+      final ok = await launchProcessDetached('mwttt.exe', const <String>[], starter: (exe, args, {workingDirectory, mode = ProcessStartMode.normal}) async {
+        throw StateError('не запустился');
+      });
+      expect(ok, isFalse);
+    });
+  });
+
   group('применение обновления из zip', () {
     test('распаковывает, заменяет файлы и запускает новую версию', () async {
       final appDir = Directory('${temp.path}${Platform.pathSeparator}app')
@@ -151,6 +186,11 @@ void main() {
       expect(launched, <String>[exePathOf(appDir), appDir.path]);
     });
   });
+}
+
+class _FakeProcess extends Fake implements Process {
+  @override
+  Future<int> get exitCode => Future<int>.value(0);
 }
 
 String exePathOf(Directory dir) =>

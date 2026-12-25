@@ -278,30 +278,75 @@ Future<bool> applyDesktopUpdate({
   }
 }
 
-/// Запустить новую версию detached-процессом, чтобы она пережила помощника.
-Future<bool> _launchDetached(String exe, String workingDirectory) async {
+/// Запуск процесса: сначала detached (переживает родителя), при ошибке — обычный.
+///
+/// ВАЖНО: у detached-процесса `exitCode` недоступен — геттер бросает
+/// `BadStateError` синхронно при обращении. Раньше подписка на `exitCode`
+/// кидала исключение в `catch`, и fallback спавнил ВТОРОЙ процесс: помощник
+/// и новая версия запускались дважды (лог 0.7.17). Поэтому после успешного
+/// `Process.start` в detached-режиме ничего больше не трогаем.
+typedef ProcessStarter = Future<Process> Function(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+  ProcessStartMode mode,
+});
+
+Future<Process> _defaultProcessStarter(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+  ProcessStartMode mode = ProcessStartMode.normal,
+}) {
+  return Process.start(
+    executable,
+    arguments,
+    workingDirectory: workingDirectory,
+    mode: mode,
+  );
+}
+
+/// Запустить [executable] detached-процессом, чтобы он пережил родителя.
+///
+/// Возвращает true, если спавн состоялся. При ошибке detached-запуска
+/// пробует обычный процесс (дочерний не убивается при выходе родителя,
+/// если родитель завершается сразу).
+Future<bool> launchProcessDetached(
+  String executable,
+  List<String> arguments, {
+  String? workingDirectory,
+  ProcessStarter? starter,
+}) async {
+  final start = starter ?? _defaultProcessStarter;
   try {
-    final process = await Process.start(
-      exe,
-      const <String>[],
+    await start(
+      executable,
+      arguments,
       workingDirectory: workingDirectory,
       mode: ProcessStartMode.detached,
     );
-    unawaited(process.exitCode.then((_) {}, onError: (Object error) {
-      AppLog.warn('обновление: detached-запуск новой версии упал ($error)');
-    }));
+    // exitCode у detached недоступен — не читаем. Сам факт возврата
+    // Process.start означает, что спавн состоялся.
     return true;
   } catch (detachedError) {
-    AppLog.warn('обновление: detached недоступен ($detachedError), запускаю обычно');
+    AppLog.warn('обновление: detached недоступен ($detachedError), запускаю обычным процессом');
   }
   try {
-    final process = await Process.start(exe, const <String>[], workingDirectory: workingDirectory);
+    final process = await start(
+      executable,
+      arguments,
+      workingDirectory: workingDirectory,
+    );
     unawaited(process.exitCode.then((_) {}, onError: (Object error) {
-      AppLog.error('обновление: новая версия не запустилась', error);
+      AppLog.error('обновление: запущенный процесс не поднялся', error);
     }));
     return true;
   } catch (error) {
-    AppLog.error('обновление: новая версия не запустилась', error);
+    AppLog.error('обновление: процесс не запустился', error);
     return false;
   }
 }
+
+/// Запустить новую версию detached-процессом, чтобы она пережила помощника.
+Future<bool> _launchDetached(String exe, String workingDirectory) =>
+    launchProcessDetached(exe, const <String>[], workingDirectory: workingDirectory);

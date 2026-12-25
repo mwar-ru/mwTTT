@@ -43,6 +43,12 @@ class XInputGamepadSource implements GamepadSource {
   bool _disposed = false;
   bool _polling = false;
 
+  /// Счётчик опросов: heartbeat в лог раз в 5 с.
+  int _pollCount = 0;
+
+  /// Сколько опросов подряд слот молчит (нет ни одного изменения состояния).
+  int _silentPolls = 0;
+
   /// Последнее состояние слота: база для [diffXInputState].
   final Map<int, XInputRawState> _previous = <int, XInputRawState>{};
 
@@ -100,6 +106,7 @@ class XInputGamepadSource implements GamepadSource {
       return;
     }
     int? firstConnected;
+    var changed = false;
     for (var slot = 0; slot < xInputMaxSlots; slot++) {
       final state = backend.getState(slot);
       if (state == null) {
@@ -107,11 +114,30 @@ class XInputGamepadSource implements GamepadSource {
         continue;
       }
       firstConnected ??= slot;
-      final kinds = diffXInputState(_previous[slot], state);
+      final previous = _previous[slot];
+      if (previous != state) {
+        changed = true;
+        // Сырое состояние при любом изменении: видно, доходят ли данные
+        // от контроллера до опроса (кнопки/стики/триггеры).
+        AppLog.trace('XInput: слот $slot сырое состояние: $state');
+      }
+      final kinds = diffXInputState(previous, state);
       _previous[slot] = state;
       for (final kind in kinds) {
         if (!_inputs.isClosed) _inputs.add(kind);
       }
+    }
+    _pollCount++;
+    if (changed) {
+      _silentPolls = 0;
+    } else {
+      _silentPolls++;
+    }
+    if (_pollCount % 625 == 0) {
+      AppLog.info(
+        'XInput: heartbeat — опросов $_pollCount, активный слот $_activeSlot, '
+        'молчание подряд: $_silentPolls опрос(ов)',
+      );
     }
     if (firstConnected == null) {
       _activeSlot = null;

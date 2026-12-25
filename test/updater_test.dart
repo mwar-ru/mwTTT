@@ -1,4 +1,4 @@
-import 'dart:io' show SocketException;
+import 'dart:io' show File, SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/testing.dart';
@@ -9,6 +9,14 @@ const String _releaseListJson =
     '[{"tag_name":"v0.7.12","html_url":"https://github.com/mwar-ru/mwTTT/releases/tag/v0.7.12","assets":[]}]';
 
 void main() {
+  test('kAppVersion совпадает с pubspec.yaml', () {
+    final pubspec = File('pubspec.yaml').readAsStringSync();
+    final match = RegExp(r'^version:\s*(\S+)', multiLine: true).firstMatch(pubspec);
+    expect(match, isNotNull, reason: 'строка version не найдена в pubspec.yaml');
+    final pubspecVersion = match!.group(1)!.split('+').first;
+    expect(kAppVersion, pubspecVersion);
+  });
+
   test('403 gives reason', () async {
     var calls = 0;
     final c = GithubUpdateChecker(
