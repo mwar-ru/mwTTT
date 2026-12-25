@@ -30,7 +30,7 @@ String? desktopArchiveName({required bool isWindows, required bool isLinux}) {
 }
 
 /// Функция-хук для тестов: реальный запуск процесса подменяется.
-typedef HelperRunner = bool Function(List<String> arguments);
+typedef HelperRunner = Future<bool> Function(List<String> arguments);
 
 /// Запустить встроенного помощника — второй экземпляр этого же EXE.
 ///
@@ -38,14 +38,14 @@ typedef HelperRunner = bool Function(List<String> arguments);
 /// на Windows и Unix. Если платформа detached не поддерживает — запускаем
 /// обычным процессом: дочерний процесс не убивается при выходе родителя, а
 /// родитель завершается сразу через `exit(0)`, поэтому помощник всё равно
-/// отработает замену. Future из `Process.start` намеренно не ожидается:
-/// приложение завершается сразу после вызова, но ошибки запуска
-/// перехватываются синхронно через `onError`.
-bool launchApplyHelper(String archivePath, String appDirectory, {HelperRunner? runner}) {
+/// отработает замену. Ожидаем только спавн процесса (`Process.start`), а не
+/// его завершение: приложение завершается сразу после возврата, но ошибки
+/// запуска перехватываются через `onError`.
+Future<bool> launchApplyHelper(String archivePath, String appDirectory, {HelperRunner? runner}) async {
   final run = runner ?? _runDetached;
   final arguments = <String>[kApplyUpdateFlag, archivePath, appDirectory];
   try {
-    final ok = run(arguments);
+    final ok = await run(arguments);
     if (ok) {
       AppLog.stage('обновление: помощник запущен, можно завершать работу');
     } else {
@@ -59,10 +59,10 @@ bool launchApplyHelper(String archivePath, String appDirectory, {HelperRunner? r
 }
 
 /// Реальный запуск помощника, который доживёт до выхода приложения.
-bool _runDetached(List<String> arguments) {
+Future<bool> _runDetached(List<String> arguments) async {
   final executable = Platform.resolvedExecutable;
   try {
-    final process = Process.start(
+    final process = await Process.start(
       executable,
       arguments,
       mode: ProcessStartMode.detached,
@@ -80,7 +80,7 @@ bool _runDetached(List<String> arguments) {
     );
   }
   try {
-    final process = Process.start(executable, arguments);
+    final process = await Process.start(executable, arguments);
     unawaited(process.exitCode.then(
       (_) {},
       onError: (Object error) {

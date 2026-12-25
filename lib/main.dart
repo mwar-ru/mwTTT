@@ -735,7 +735,7 @@ class _HomePageState extends State<HomePage> {
       return;
     }
 
-    final started = launchApplyHelper(path, appDirectory);
+    final started = await launchApplyHelper(path, appDirectory);
     AppLog.stage('обновление: помощник запущен=$started ($path)');
     if (!started) {
       if (!mounted) return;

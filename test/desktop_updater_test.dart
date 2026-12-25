@@ -28,13 +28,13 @@ void main() {
   });
 
   group('запуск помощника', () {
-    test('хук получает флаг, архив и каталог приложения', () {
+    test('хук получает флаг, архив и каталог приложения', () async {
       List<String>? captured;
 
-      final ok = launchApplyHelper(
+      final ok = await launchApplyHelper(
         '/tmp/mwttt-windows.zip',
         r'C:\games\mwttt',
-        runner: (arguments) {
+        runner: (arguments) async {
           captured = arguments;
           return true;
         },
@@ -48,21 +48,21 @@ void main() {
       ]);
     });
 
-    test('исключение в хуке не роняет вызывающий код', () {
-      final ok = launchApplyHelper(
+    test('исключение в хуке не роняет вызывающий код', () async {
+      final ok = await launchApplyHelper(
         '/tmp/a.zip',
         '/opt/mwttt',
-        runner: (_) => throw StateError('нет процесса'),
+        runner: (_) async => throw StateError('нет процесса'),
       );
 
       expect(ok, isFalse);
     });
 
-    test('хук, вернувший false, даёт false', () {
-      final ok = launchApplyHelper(
+    test('хук, вернувший false, даёт false', () async {
+      final ok = await launchApplyHelper(
         '/tmp/a.zip',
         '/opt/mwttt',
-        runner: (_) => false,
+        runner: (_) async => false,
       );
 
       expect(ok, isFalse);

@@ -295,7 +295,7 @@ Future<bool> _launchDetached(String exe, String workingDirectory) async {
     AppLog.warn('обновление: detached недоступен ($detachedError), запускаю обычно');
   }
   try {
-    final process = Process.start(exe, const <String>[], workingDirectory: workingDirectory);
+    final process = await Process.start(exe, const <String>[], workingDirectory: workingDirectory);
     unawaited(process.exitCode.then((_) {}, onError: (Object error) {
       AppLog.error('обновление: новая версия не запустилась', error);
     }));
