@@ -18,6 +18,7 @@
 /// новую версию.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
@@ -152,7 +153,7 @@ Future<void> _copyWithRetry(
       if (attempt < attempts - 1) await sleep(retryDelay);
     }
   }
-  throw lastError ?? FileSystemException('копирование не удалось', source.path, destination.path);
+  throw lastError ?? FileSystemException('копирование не удалось', source.path);
 }
 
 /// Перенести содержимое [source] поверх [target].
@@ -286,18 +287,18 @@ Future<bool> _launchDetached(String exe, String workingDirectory) async {
       workingDirectory: workingDirectory,
       mode: ProcessStartMode.detached,
     );
-    process.then((_) {}, onError: (Object error) {
+    unawaited(process.exitCode.then((_) {}, onError: (Object error) {
       AppLog.warn('обновление: detached-запуск новой версии упал ($error)');
-    });
+    }));
     return true;
   } catch (detachedError) {
     AppLog.warn('обновление: detached недоступен ($detachedError), запускаю обычно');
   }
   try {
     final process = Process.start(exe, const <String>[], workingDirectory: workingDirectory);
-    process.then((_) {}, onError: (Object error) {
+    unawaited(process.exitCode.then((_) {}, onError: (Object error) {
       AppLog.error('обновление: новая версия не запустилась', error);
-    });
+    }));
     return true;
   } catch (error) {
     AppLog.error('обновление: новая версия не запустилась', error);

@@ -13,6 +13,7 @@
 /// логика помощника — в `update_apply.dart`, а здесь только запуск процесса.
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'logger.dart';
@@ -66,12 +67,12 @@ bool _runDetached(List<String> arguments) {
       arguments,
       mode: ProcessStartMode.detached,
     );
-    process.then(
+    unawaited(process.exitCode.then(
       (_) {},
       onError: (Object error) {
         AppLog.warn('обновление: detached-процесс не поднялся ($error)');
       },
-    );
+    ));
     return true;
   } catch (detachedError) {
     AppLog.warn(
@@ -80,12 +81,12 @@ bool _runDetached(List<String> arguments) {
   }
   try {
     final process = Process.start(executable, arguments);
-    process.then(
+    unawaited(process.exitCode.then(
       (_) {},
       onError: (Object error) {
         AppLog.error('обновление: помощник не запустился', error);
       },
-    );
+    ));
     return true;
   } catch (error) {
     AppLog.error('обновление: помощник не запустился', error);
